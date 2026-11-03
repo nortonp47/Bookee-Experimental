@@ -10,6 +10,14 @@ object Library {
     private fun isAudio(i: DriveItem) =
         !i.isFolder && (i.mimeType.startsWith("audio/") || i.name.substringAfterLast('.', "").lowercase() in EXT)
 
+    /** Prefer cover/folder/front, otherwise the first image by name. */
+    private fun pickCover(images: List<DriveItem>): String? {
+        if (images.isEmpty()) return null
+        val pref = listOf("cover", "folder", "front", "album")
+        return pref.firstNotNullOfOrNull { p -> images.firstOrNull { it.name.lowercase().contains(p) } }?.id
+            ?: images.minByOrNull { it.name.lowercase() }?.id
+    }
+
     /** "Chapter 2" sorts before "Chapter 10". */
     private val natural = Comparator<String> { a, b ->
         val ra = Regex("\\d+|\\D+").findAll(a.lowercase()).map { it.value }.toList()
@@ -34,12 +42,16 @@ object Library {
         fun walk(id: String, name: String, depth: Int) {
             val kids = DriveApi.listChildren(id)
             val audio = kids.filter(::isAudio).sortedWith { a, b -> natural.compare(a.name, b.name) }
+            val images = kids.filter { !it.isFolder && it.mimeType.startsWith("image/") }
             if (depth == 0) {
                 audio.forEach { f ->
-                    out += Book(f.id, f.name.substringBeforeLast('.'), listOf(AudioFile(f.id, f.name, f.size)))
+                    val base = f.name.substringBeforeLast('.')
+                    // A loose file's cover is an image in the same folder with the same base name.
+                    val cover = images.firstOrNull { it.name.substringBeforeLast('.').equals(base, ignoreCase = true) }
+                    out += Book(f.id, base, listOf(AudioFile(f.id, f.name, f.size)), cover?.id)
                 }
             } else if (audio.isNotEmpty()) {
-                out += Book(id, name, audio.map { AudioFile(it.id, it.name, it.size) })
+                out += Book(id, name, audio.map { AudioFile(it.id, it.name, it.size) }, pickCover(images))
             }
             if (depth < 4) {
                 kids.filter { it.isFolder }.sortedBy { it.name.lowercase() }.forEach { walk(it.id, it.name, depth + 1) }
@@ -58,9 +70,9 @@ object Sync {
         if (!lock.tryLock()) return@withContext Result.success(Unit)
         try {
             runCatching {
-                val remote = DriveApi.readProgress()
-                val merged = Store.mergeProgress(remote)
-                if (merged != remote) DriveApi.writeProgress(merged)
+                val remote = DriveApi.readSync()
+                val merged = Store.mergeSync(remote)
+                if (merged != remote) DriveApi.writeSync(merged)
             }
         } finally {
             lock.unlock()

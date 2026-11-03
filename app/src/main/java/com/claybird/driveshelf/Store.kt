@@ -7,7 +7,7 @@ import org.json.JSONObject
 
 data class AudioFile(val id: String, val name: String, val size: Long)
 
-data class Book(val id: String, val title: String, val files: List<AudioFile>)
+data class Book(val id: String, val title: String, val files: List<AudioFile>, val coverId: String? = null)
 
 data class Progress(
     val bookId: String,
@@ -27,9 +27,36 @@ data class Progress(
     }
 }
 
-/** Everything persisted on the phone is small JSON in SharedPreferences. No audio is ever stored. */
+data class Bookmark(
+    val id: String,
+    val bookId: String,
+    val fileIndex: Int,
+    val positionMs: Long,
+    val label: String,
+    val createdAt: Long,
+    val deleted: Boolean = false,
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("id", id).put("b", bookId).put("i", fileIndex).put("p", positionMs)
+        .put("l", label).put("t", createdAt).put("d", deleted)
+
+    companion object {
+        fun fromJson(o: JSONObject) = Bookmark(
+            o.getString("id"), o.getString("b"), o.getInt("i"), o.getLong("p"),
+            o.optString("l"), o.getLong("t"), o.optBoolean("d", false),
+        )
+    }
+}
+
+/** What gets mirrored to Drive's hidden appDataFolder so other devices pick up where you left off. */
+data class SyncData(val progress: Map<String, Progress>, val bookmarks: List<Bookmark>)
+
+data class BookStats(val fraction: Float, val remainingMs: Long?)
+
+/** Everything persisted on the phone is small JSON in SharedPreferences. No audio is stored here. */
 object Store {
     private lateinit var sp: SharedPreferences
+    private var durations: MutableMap<String, Long>? = null
 
     @Synchronized
     fun init(ctx: Context) {
@@ -46,9 +73,35 @@ object Store {
         get() = sp.getString("root_name", null)
         set(v) { sp.edit().putString("root_name", v).apply() }
 
+    /** Default speed for books that have no speed of their own yet. */
     var speed: Float
         get() = sp.getFloat("speed", 1f)
         set(v) { sp.edit().putFloat("speed", v).apply() }
+
+    var skipBackSec: Int
+        get() = sp.getInt("skip_back", 10)
+        set(v) { sp.edit().putInt("skip_back", v).apply() }
+
+    var skipForwardSec: Int
+        get() = sp.getInt("skip_fwd", 30)
+        set(v) { sp.edit().putInt("skip_fwd", v).apply() }
+
+    // ---- per-book speed ----
+
+    @Synchronized
+    fun bookSpeed(bookId: String): Float? {
+        val raw = sp.getString("speeds", null) ?: return null
+        return runCatching { JSONObject(raw).optDouble(bookId, Double.NaN).takeIf { !it.isNaN() }?.toFloat() }.getOrNull()
+    }
+
+    @Synchronized
+    fun setBookSpeed(bookId: String, s: Float) {
+        val o = runCatching { JSONObject(sp.getString("speeds", null) ?: "{}") }.getOrDefault(JSONObject())
+        o.put(bookId, s.toDouble())
+        sp.edit().putString("speeds", o.toString()).apply()
+    }
+
+    // ---- library cache ----
 
     @Synchronized
     fun library(): List<Book> {
@@ -64,6 +117,7 @@ object Store {
                         val f = fs.getJSONObject(j)
                         AudioFile(f.getString("id"), f.getString("name"), f.optLong("size"))
                     },
+                    o.optString("cover").ifEmpty { null },
                 )
             }
         }.getOrDefault(emptyList())
@@ -75,10 +129,73 @@ object Store {
         books.forEach { b ->
             val fs = JSONArray()
             b.files.forEach { f -> fs.put(JSONObject().put("id", f.id).put("name", f.name).put("size", f.size)) }
-            arr.put(JSONObject().put("id", b.id).put("title", b.title).put("files", fs))
+            val o = JSONObject().put("id", b.id).put("title", b.title).put("files", fs)
+            b.coverId?.let { o.put("cover", it) }
+            arr.put(o)
         }
         sp.edit().putString("library", arr.toString()).apply()
     }
+
+    // ---- file durations, learned the first time each file plays ----
+
+    @Synchronized
+    private fun durMap(): MutableMap<String, Long> {
+        durations?.let { return it }
+        val m = mutableMapOf<String, Long>()
+        runCatching {
+            val o = JSONObject(sp.getString("durations", null) ?: "{}")
+            o.keys().forEach { m[it] = o.getLong(it) }
+        }
+        durations = m
+        return m
+    }
+
+    @Synchronized
+    fun duration(fileId: String): Long? = durMap()[fileId]
+
+    @Synchronized
+    fun setDuration(fileId: String, ms: Long) {
+        val m = durMap()
+        val old = m[fileId]
+        if (old != null && kotlin.math.abs(old - ms) < 1_000) return
+        m[fileId] = ms
+        val o = JSONObject()
+        m.forEach { (k, v) -> o.put(k, v) }
+        sp.edit().putString("durations", o.toString()).apply()
+    }
+
+    /**
+     * Whole-book progress. Files whose length is unknown are estimated from the bitrate of files we
+     * have already heard, so the number firms up as you listen.
+     */
+    fun bookStats(book: Book, fileIndex: Int, posMs: Long, curDurMs: Long?): BookStats {
+        val files = book.files
+        if (files.isEmpty()) return BookStats(0f, null)
+        val idx = fileIndex.coerceIn(0, files.lastIndex)
+        fun known(i: Int): Long? = if (i == idx && curDurMs != null && curDurMs > 0) curDurMs else duration(files[i].id)
+
+        var knownBytes = 0L
+        var knownMs = 0L
+        for (i in files.indices) {
+            val d = known(i) ?: continue
+            knownBytes += files[i].size
+            knownMs += d
+        }
+        val bytesPerMs = if (knownMs > 0 && knownBytes > 0) knownBytes.toDouble() / knownMs else null
+        fun est(i: Int): Long? = known(i) ?: bytesPerMs?.let { (files[i].size / it).toLong() }
+
+        val ests = files.indices.map { est(it) }
+        if (ests.any { it == null }) {
+            return BookStats(idx.toFloat() / files.size, null)
+        }
+        val total = ests.sumOf { it!! }
+        if (total <= 0) return BookStats(0f, null)
+        val before = (0 until idx).sumOf { ests[it]!! }
+        val elapsed = (before + posMs).coerceIn(0L, total)
+        return BookStats(elapsed.toFloat() / total, total - elapsed)
+    }
+
+    // ---- listening progress ----
 
     @Synchronized
     fun progress(): Map<String, Progress> {
@@ -91,16 +208,58 @@ object Store {
         writeProgress(progress() + (p.bookId to p))
     }
 
-    /** Newest entry per book wins. Returns the merged map and stores it. */
+    // ---- bookmarks (deletes are tombstones so they sync) ----
+
     @Synchronized
-    fun mergeProgress(remote: Map<String, Progress>): Map<String, Progress> {
-        val merged = progress().toMutableMap()
-        for ((k, r) in remote) {
-            val l = merged[k]
-            if (l == null || r.updatedAt > l.updatedAt) merged[k] = r
+    fun allBookmarks(): List<Bookmark> {
+        val raw = sp.getString("bookmarks", null) ?: return emptyList()
+        return runCatching { parseBookmarks(JSONArray(raw)) }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun addBookmark(b: Bookmark) {
+        writeBookmarks(allBookmarks() + b)
+    }
+
+    @Synchronized
+    fun deleteBookmark(id: String) {
+        writeBookmarks(allBookmarks().map { if (it.id == id) it.copy(deleted = true) else it })
+    }
+
+    // ---- offline pins ----
+
+    @Synchronized
+    fun pinned(): Set<String> = sp.getStringSet("pinned", emptySet())?.toSet() ?: emptySet()
+
+    @Synchronized
+    fun setPinned(bookId: String, on: Boolean) {
+        val s = pinned().toMutableSet()
+        if (on) s += bookId else s -= bookId
+        sp.edit().putStringSet("pinned", s).apply()
+    }
+
+    // ---- sync ----
+
+    @Synchronized
+    fun snapshot(): SyncData = SyncData(progress(), allBookmarks().sortedBy { it.id })
+
+    /** Newest progress per book wins; bookmarks are unioned and a delete on either side sticks. */
+    @Synchronized
+    fun mergeSync(remote: SyncData): SyncData {
+        val prog = progress().toMutableMap()
+        for ((k, r) in remote.progress) {
+            val l = prog[k]
+            if (l == null || r.updatedAt > l.updatedAt) prog[k] = r
         }
-        writeProgress(merged)
-        return merged
+        val marks = allBookmarks().associateBy { it.id }.toMutableMap()
+        for (r in remote.bookmarks) {
+            val l = marks[r.id]
+            marks[r.id] = if (l == null) r else l.copy(deleted = l.deleted || r.deleted)
+        }
+        val sorted = marks.values.sortedBy { it.id }
+        writeProgress(prog)
+        writeBookmarks(sorted)
+        return SyncData(prog, sorted)
     }
 
     private fun writeProgress(m: Map<String, Progress>) {
@@ -109,6 +268,15 @@ object Store {
         sp.edit().putString("progress", arr.toString()).apply()
     }
 
+    private fun writeBookmarks(l: List<Bookmark>) {
+        val arr = JSONArray()
+        l.forEach { arr.put(it.toJson()) }
+        sp.edit().putString("bookmarks", arr.toString()).apply()
+    }
+
     fun parseProgress(arr: JSONArray): Map<String, Progress> =
         (0 until arr.length()).map { Progress.fromJson(arr.getJSONObject(it)) }.associateBy { it.bookId }
+
+    fun parseBookmarks(arr: JSONArray): List<Bookmark> =
+        (0 until arr.length()).map { Bookmark.fromJson(arr.getJSONObject(it)) }
 }

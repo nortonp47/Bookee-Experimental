@@ -7,7 +7,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -35,7 +35,14 @@ class PlaybackService : MediaSessionService() {
         Store.init(this)
         DriveApi.init(this)
 
-        val dataSource = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(DriveApi.client))
+        // Reads come from the offline cache when a book is pinned; otherwise they stream from Drive.
+        // Streaming never writes to the cache (write sink is disabled).
+        val dataSource = CacheDataSource.Factory()
+            .setCache(Offline.cache(this))
+            .setUpstreamDataSourceFactory(OkHttpDataSource.Factory(DriveApi.client))
+            .setCacheWriteDataSinkFactory(null)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setAudioAttributes(
@@ -47,8 +54,8 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
-            .setSeekBackIncrementMs(10_000)
-            .setSeekForwardIncrementMs(30_000)
+            .setSeekBackIncrementMs(Store.skipBackSec * 1000L)
+            .setSeekForwardIncrementMs(Store.skipForwardSec * 1000L)
             .setLoadControl(
                 // Bigger buffer than default: audiobooks are one steady stream and phones lose signal.
                 DefaultLoadControl.Builder()
@@ -66,6 +73,7 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = save()
 
             override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) recordDuration()
                 if (state == Player.STATE_ENDED) save(finished = true)
             }
         })
@@ -82,6 +90,15 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
+    }
+
+    /** Learn each file's length the first time it plays; powers whole-book progress and time left. */
+    private fun recordDuration() {
+        val item = player.currentMediaItem ?: return
+        val parts = item.mediaId.split("|")
+        if (parts.size < 3) return
+        val d = player.duration
+        if (d > 0) Store.setDuration(parts[2], d)
     }
 
     private fun save(finished: Boolean = false) {

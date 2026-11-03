@@ -2,9 +2,13 @@
 
 package com.claybird.driveshelf
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,58 +19,67 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadDone
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Forward30
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.util.Locale
-
-private fun fmt(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    val h = s / 3600
-    val m = (s % 3600) / 60
-    val sec = s % 60
-    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, sec) else String.format(Locale.US, "%d:%02d", m, sec)
-}
 
 @Composable
 fun App(onSignIn: () -> Unit) {
@@ -84,14 +97,44 @@ fun App(onSignIn: () -> Unit) {
 }
 
 @Composable
+private fun Cover(coverId: String?, title: String, size: Dp) {
+    val ctx = LocalContext.current
+    val bmp by produceState<Bitmap?>(null, coverId) {
+        value = coverId?.let { Covers.bitmap(ctx, it) }
+    }
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val b = bmp
+        if (b != null) {
+            Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
+        }
+    }
+}
+
+@Composable
 private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit) {
     val s by AppModel.state.collectAsState()
     val p by AppModel.player.collectAsState()
+    var settings by remember { mutableStateOf(false) }
+
+    // Books you're in the middle of come first, most recent on top; the rest alphabetically.
+    val sorted = remember(s.books, s.progress) {
+        s.books.sortedWith(
+            compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished }?.updatedAt ?: 0L }
+                .thenBy { it.title.lowercase() },
+        )
+    }
+
+    if (settings) SettingsDialog(onDismiss = { settings = false })
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("DriveShelf") },
+                title = { Text("Bookee") },
                 actions = {
                     if (s.signedIn) {
                         IconButton(onClick = onPickFolder) { Icon(Icons.Filled.Folder, "Choose folder") }
@@ -99,6 +142,7 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
                             Icon(Icons.Filled.Refresh, "Rescan")
                         }
                     }
+                    IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
                 },
             )
         },
@@ -142,7 +186,7 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
                     OutlinedButton(onClick = { AppModel.refreshLibrary() }) { Text("Scan ${s.rootName}") }
                 }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(s.books, key = { it.id }) { book ->
+                    items(sorted, key = { it.id }) { book ->
                         BookRow(book, s.progress[book.id]) {
                             AppModel.play(book)
                             onOpenPlayer()
@@ -166,21 +210,37 @@ private fun Centered(content: @Composable () -> Unit) {
 
 @Composable
 private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
+    val downloads by Offline.progress.collectAsState()
+    val offline by Offline.done.collectAsState()
+
+    val stats = if (prog != null && !prog.finished) Store.bookStats(book, prog.fileIndex, prog.positionMs, null) else null
     val sub = when {
         prog == null -> if (book.files.size == 1) "Not started" else "${book.files.size} parts"
         prog.finished -> "Finished"
+        stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${fmtLeft(stats.remainingMs)} left"
         book.files.size == 1 -> fmt(prog.positionMs)
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = { Cover(book.coverId, book.title, 56.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
                 Text(sub)
-                if (prog != null && !prog.finished && book.files.size > 1) {
+                if (stats != null) {
                     Spacer(Modifier.height(4.dp))
-                    LinearProgressIndicator(progress = { prog.fileIndex.toFloat() / book.files.size }, modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(progress = { stats.fraction }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        trailingContent = {
+            val dl = downloads[book.id]
+            IconButton(onClick = { AppModel.togglePin(book) }) {
+                when {
+                    dl != null -> CircularProgressIndicator(progress = { dl }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    book.id in offline -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
+                    else -> Icon(Icons.Filled.Download, "Save offline")
                 }
             }
         },
@@ -188,14 +248,55 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
 }
 
 @Composable
+private fun SettingsDialog(onDismiss: () -> Unit) {
+    var back by remember { mutableIntStateOf(Store.skipBackSec) }
+    var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        title = { Text("Skip buttons") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Back")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(10, 15, 30).forEach { v ->
+                        FilterChip(selected = back == v, onClick = { back = v; Store.skipBackSec = v }, label = { Text("${v}s") })
+                    }
+                }
+                Text("Forward")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 30, 60).forEach { v ->
+                        FilterChip(selected = fwd == v, onClick = { fwd = v; Store.skipForwardSec = v }, label = { Text("${v}s") })
+                    }
+                }
+                Text("Headset and notification buttons pick this up next time the app starts.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+    )
+}
+
+@Composable
+private fun SkipButton(back: Boolean, seconds: Int, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = onClick) {
+            Icon(if (back) Icons.Filled.FastRewind else Icons.Filled.FastForward, if (back) "Back $seconds seconds" else "Forward $seconds seconds")
+        }
+        Text("${seconds}s", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
 private fun PlayerScreen(onBack: () -> Unit) {
     val p by AppModel.player.collectAsState()
+    val s by AppModel.state.collectAsState()
     val c = AppModel.controller
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
     var speedMenu by remember { mutableStateOf(false) }
     var sleepMenu by remember { mutableStateOf(false) }
+    var sheet by remember { mutableStateOf(false) }
+    val book = s.books.firstOrNull { it.id == p.bookId }
 
     LaunchedEffect(c) {
         while (true) {
@@ -204,6 +305,35 @@ private fun PlayerScreen(onBack: () -> Unit) {
                 dur = c.duration.coerceAtLeast(0L)
             }
             delay(500)
+        }
+    }
+
+    if (sheet && book != null) {
+        ModalBottomSheet(onDismissRequest = { sheet = false }) {
+            val marks = s.bookmarks.filter { it.bookId == book.id }
+            LazyColumn(Modifier.padding(bottom = 24.dp)) {
+                item { Text("Bookmarks", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
+                if (marks.isEmpty()) item { Text("None yet. Tap the bookmark button while listening.", Modifier.padding(horizontal = 16.dp)) }
+                items(marks, key = { it.id }) { m ->
+                    ListItem(
+                        modifier = Modifier.clickable { AppModel.jumpTo(m.fileIndex, m.positionMs); sheet = false },
+                        headlineContent = { Text(m.label) },
+                        trailingContent = {
+                            IconButton(onClick = { AppModel.deleteBookmark(m.id) }) { Icon(Icons.Filled.Delete, "Delete bookmark") }
+                        },
+                    )
+                }
+                if (book.files.size > 1) {
+                    item { Text("Parts", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
+                    items(book.files.size) { i ->
+                        ListItem(
+                            modifier = Modifier.clickable { AppModel.jumpTo(i, 0L); sheet = false },
+                            headlineContent = { Text(book.files[i].name.substringBeforeLast('.'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = if (i == p.index) ({ Text("Playing") }) else null,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -220,6 +350,8 @@ private fun PlayerScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Cover(book?.coverId, p.bookTitle, 200.dp)
+            Spacer(Modifier.height(20.dp))
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
             Text(
@@ -228,7 +360,15 @@ private fun PlayerScreen(onBack: () -> Unit) {
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(32.dp))
+            if (book != null) {
+                val st = Store.bookStats(book, p.index, pos, dur.takeIf { it > 0 })
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    if (st.remainingMs != null) "${(st.fraction * 100).toInt()}% • ${fmtLeft(st.remainingMs)} left in book" else "${(st.fraction * 100).toInt()}% of book",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Spacer(Modifier.height(24.dp))
 
             Slider(
                 value = pos.toFloat().coerceAtMost(maxOf(dur, 1L).toFloat()),
@@ -240,11 +380,11 @@ private fun PlayerScreen(onBack: () -> Unit) {
                 Text(fmt(pos), style = MaterialTheme.typography.bodySmall)
                 Text(fmt(dur), style = MaterialTheme.typography.bodySmall)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Filled.SkipPrevious, "Previous file") }
-                IconButton(onClick = { c?.seekBack() }) { Icon(Icons.Filled.Replay10, "Back 10 seconds") }
+                SkipButton(back = true, seconds = Store.skipBackSec) { AppModel.skipBack() }
                 FilledIconButton(
                     onClick = { if (c?.isPlaying == true) c.pause() else c?.play() },
                     modifier = Modifier.size(72.dp),
@@ -252,12 +392,12 @@ private fun PlayerScreen(onBack: () -> Unit) {
                     if (p.isPlaying) Icon(Icons.Filled.Pause, "Pause", Modifier.size(40.dp))
                     else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(40.dp))
                 }
-                IconButton(onClick = { c?.seekForward() }) { Icon(Icons.Filled.Forward30, "Forward 30 seconds") }
+                SkipButton(back = false, seconds = Store.skipForwardSec) { AppModel.skipForward() }
                 IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Filled.SkipNext, "Next file") }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     OutlinedButton(onClick = { speedMenu = true }) { Text("${p.speed}x") }
                     DropdownMenu(expanded = speedMenu, onDismissRequest = { speedMenu = false }) {
@@ -280,6 +420,8 @@ private fun PlayerScreen(onBack: () -> Unit) {
                         DropdownMenuItem(text = { Text("Off") }, onClick = { AppModel.setSleep(null); sleepMenu = false })
                     }
                 }
+                IconButton(onClick = { AppModel.addBookmark() }) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark") }
+                IconButton(onClick = { sheet = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks and parts") }
             }
         }
     }

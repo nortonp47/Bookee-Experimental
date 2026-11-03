@@ -27,4 +27,4 @@ Push to GitHub; the Actions workflow builds `app-debug.apk` (Artifacts). Or open
 
 ## Not done yet
 
-Cover art, bookmarks, per-book speed, offline pin, Google TV UI.
+Google TV UI (not planned).

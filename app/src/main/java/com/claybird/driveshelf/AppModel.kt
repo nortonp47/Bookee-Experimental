@@ -2,6 +2,7 @@ package com.claybird.driveshelf
 
 import android.content.ComponentName
 import android.content.Context
+import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -16,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class UiState(
     val signedIn: Boolean = false,
@@ -24,11 +26,13 @@ data class UiState(
     val rootName: String? = null,
     val books: List<Book> = emptyList(),
     val progress: Map<String, Progress> = emptyMap(),
+    val bookmarks: List<Bookmark> = emptyList(),
 )
 
 data class PlayerUi(
     val hasMedia: Boolean = false,
     val isPlaying: Boolean = false,
+    val bookId: String = "",
     val bookTitle: String = "",
     val title: String = "",
     val index: Int = 0,
@@ -57,7 +61,14 @@ object AppModel {
         appCtx = ctx.applicationContext
         Store.init(appCtx)
         DriveApi.init(appCtx)
-        state.value = UiState(rootName = Store.rootName, books = Store.library(), progress = Store.progress())
+        val books = Store.library()
+        state.value = UiState(
+            rootName = Store.rootName,
+            books = books,
+            progress = Store.progress(),
+            bookmarks = activeBookmarks(),
+        )
+        scope.launch(Dispatchers.IO) { Offline.refresh(appCtx, books) }
 
         val token = SessionToken(appCtx, ComponentName(appCtx, PlaybackService::class.java))
         val f = MediaController.Builder(appCtx, token).buildAsync()
@@ -83,17 +94,23 @@ object AppModel {
         scope.launch {
             while (true) {
                 delay(2_000)
+                val s = state.value
                 val p = Store.progress()
-                if (p != state.value.progress) state.value = state.value.copy(progress = p)
+                val b = activeBookmarks()
+                if (p != s.progress || b != s.bookmarks) state.value = s.copy(progress = p, bookmarks = b)
             }
         }
     }
 
+    private fun activeBookmarks() = Store.allBookmarks().filter { !it.deleted }.sortedBy { it.createdAt }
+
     private fun refreshPlayer() {
         val c = controller ?: return
+        val mediaId = c.currentMediaItem?.mediaId.orEmpty()
         player.value = PlayerUi(
             hasMedia = c.mediaItemCount > 0,
             isPlaying = c.isPlaying,
+            bookId = mediaId.substringBefore('|', ""),
             bookTitle = c.mediaMetadata.albumTitle?.toString().orEmpty(),
             title = c.mediaMetadata.title?.toString().orEmpty(),
             index = c.currentMediaItemIndex,
@@ -123,7 +140,7 @@ object AppModel {
         state.value = state.value.copy(signedIn = true, message = null)
         scope.launch {
             Sync.run()
-            state.value = state.value.copy(progress = Store.progress())
+            state.value = state.value.copy(progress = Store.progress(), bookmarks = activeBookmarks())
             if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary()
         }
     }
@@ -150,6 +167,7 @@ object AppModel {
                     books = books,
                     message = if (books.isEmpty()) "No audio files found in that folder." else null,
                 )
+                withKotlinIo { Offline.refresh(appCtx, books) }
             } catch (e: Exception) {
                 state.value = state.value.copy(message = "Could not read Drive: ${e.message}")
             } finally {
@@ -158,11 +176,19 @@ object AppModel {
         }
     }
 
+    private suspend fun withKotlinIo(block: () -> Unit) =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
+
     // ---- playback ----
 
     fun isLoaded(book: Book): Boolean {
         val c = controller ?: return false
         return c.currentMediaItem?.mediaId?.startsWith(book.id + "|") == true
+    }
+
+    fun currentBook(): Book? {
+        val id = player.value.bookId
+        return state.value.books.firstOrNull { it.id == id }
     }
 
     fun play(book: Book) {
@@ -171,34 +197,58 @@ object AppModel {
             c.play()
             return
         }
-        val saved = Store.progress()[book.id]
-        val resume = saved != null && !saved.finished
-        val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
-        // Back up a few seconds on resume so you hear the sentence you were in the middle of.
-        val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
-        val items = book.files.mapIndexed { i, f ->
-            MediaItem.Builder()
-                .setMediaId("${book.id}|$i|${f.id}")
-                .setUri(DriveApi.mediaUrl(f.id))
-                .setMediaMetadata(
-                    MediaMetadata.Builder()
-                        .setTitle(f.name.substringBeforeLast('.'))
-                        .setArtist(book.title)
-                        .setAlbumTitle(book.title)
-                        .build(),
-                )
-                .build()
+        scope.launch {
+            // Cover goes to the lock-screen/notification art as a file URI (nothing big crosses IPC).
+            val art = book.coverId?.let { Covers.ensure(appCtx, it) }?.let { Uri.fromFile(it) }
+            val saved = Store.progress()[book.id]
+            val resume = saved != null && !saved.finished
+            val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
+            // Back up a few seconds on resume so you hear the sentence you were in the middle of.
+            val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+            val items = book.files.mapIndexed { i, f ->
+                MediaItem.Builder()
+                    .setMediaId("${book.id}|$i|${f.id}")
+                    .setUri(DriveApi.mediaUrl(f.id))
+                    .setMediaMetadata(
+                        MediaMetadata.Builder()
+                            .setTitle(f.name.substringBeforeLast('.'))
+                            .setArtist(book.title)
+                            .setAlbumTitle(book.title)
+                            .apply { art?.let { setArtworkUri(it) } }
+                            .build(),
+                    )
+                    .build()
+            }
+            c.setMediaItems(items, idx, pos)
+            c.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
+            c.prepare()
+            c.play()
         }
-        c.setMediaItems(items, idx, pos)
-        c.setPlaybackSpeed(Store.speed)
-        c.prepare()
-        c.play()
     }
 
     fun setSpeed(s: Float) {
         Store.speed = s
+        player.value.bookId.takeIf { it.isNotEmpty() }?.let { Store.setBookSpeed(it, s) }
         controller?.setPlaybackSpeed(s)
         refreshPlayer()
+    }
+
+    fun skipBack() {
+        val c = controller ?: return
+        c.seekTo((c.currentPosition - Store.skipBackSec * 1000L).coerceAtLeast(0L))
+    }
+
+    fun skipForward() {
+        val c = controller ?: return
+        val target = c.currentPosition + Store.skipForwardSec * 1000L
+        val d = c.duration
+        if (d > 0 && target >= d && c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekTo(target)
+    }
+
+    fun jumpTo(fileIndex: Int, positionMs: Long) {
+        val c = controller ?: return
+        c.seekTo(fileIndex, positionMs)
+        c.play()
     }
 
     fun setSleep(minutes: Int?, atEndOfFile: Boolean = false) {
@@ -215,6 +265,37 @@ object AppModel {
             }
             atEndOfFile -> player.value = player.value.copy(sleepLabel = "End of file")
             else -> player.value = player.value.copy(sleepLabel = null)
+        }
+    }
+
+    // ---- bookmarks ----
+
+    fun addBookmark() {
+        val c = controller ?: return
+        val bookId = player.value.bookId.takeIf { it.isNotEmpty() } ?: return
+        val idx = c.currentMediaItemIndex
+        val pos = c.currentPosition.coerceAtLeast(0L)
+        val label = if (c.mediaItemCount > 1) "Part ${idx + 1} • ${fmt(pos)}" else fmt(pos)
+        Store.addBookmark(Bookmark(UUID.randomUUID().toString(), bookId, idx, pos, label, System.currentTimeMillis()))
+        state.value = state.value.copy(bookmarks = activeBookmarks())
+        scope.launch(Dispatchers.IO) { Sync.run() }
+    }
+
+    fun deleteBookmark(id: String) {
+        Store.deleteBookmark(id)
+        state.value = state.value.copy(bookmarks = activeBookmarks())
+        scope.launch(Dispatchers.IO) { Sync.run() }
+    }
+
+    // ---- offline ----
+
+    fun togglePin(book: Book) {
+        val downloading = Offline.progress.value.containsKey(book.id)
+        val isDone = book.id in Offline.done.value
+        if (downloading || isDone) {
+            scope.launch(Dispatchers.IO) { Offline.unpin(appCtx, book) }
+        } else {
+            Offline.pin(appCtx, book, scope)
         }
     }
 }
