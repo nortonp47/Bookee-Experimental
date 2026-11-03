@@ -213,11 +213,14 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
     val downloads by Offline.progress.collectAsState()
     val offline by Offline.done.collectAsState()
 
-    val stats = if (prog != null && !prog.finished) Store.bookStats(book, prog.fileIndex, prog.positionMs, null) else null
+    val iv by AppModel.indexVersion.collectAsState()
+    val stats = remember(book, prog, iv) {
+        if (prog != null && !prog.finished) Store.bookStats(book, prog.fileIndex, prog.positionMs, null) else null
+    }
     val sub = when {
         prog == null -> if (book.files.size == 1) "Not started" else "${book.files.size} parts"
         prog.finished -> "Finished"
-        stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${fmtLeft(stats.remainingMs)} left"
+        stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${if (stats.exact) "" else "~"}${fmtLeft(stats.remainingMs)} left"
         book.files.size == 1 -> fmt(prog.positionMs)
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
@@ -297,6 +300,10 @@ private fun PlayerScreen(onBack: () -> Unit) {
     var sleepMenu by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf(false) }
     val book = s.books.firstOrNull { it.id == p.bookId }
+    val iv by AppModel.indexVersion.collectAsState()
+    val fileId = book?.files?.getOrNull(p.index)?.id
+    val chapters = remember(fileId, iv) { fileId?.let { Store.chapters(it) } ?: emptyList() }
+    val chapterIdx = if (chapters.size >= 2) Store.chapterAt(chapters, pos) else -1
 
     LaunchedEffect(c) {
         while (true) {
@@ -312,6 +319,17 @@ private fun PlayerScreen(onBack: () -> Unit) {
         ModalBottomSheet(onDismissRequest = { sheet = false }) {
             val marks = s.bookmarks.filter { it.bookId == book.id }
             LazyColumn(Modifier.padding(bottom = 24.dp)) {
+                if (chapters.size >= 2) {
+                    item { Text("Chapters", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
+                    items(chapters.size) { i ->
+                        ListItem(
+                            modifier = Modifier.clickable { AppModel.seekInFile(chapters[i].startMs); sheet = false },
+                            headlineContent = { Text(chapters[i].title.ifBlank { "Chapter ${i + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(fmt(chapters[i].startMs)) },
+                            trailingContent = if (i == chapterIdx) ({ Text("Playing") }) else null,
+                        )
+                    }
+                }
                 item { Text("Bookmarks", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
                 if (marks.isEmpty()) item { Text("None yet. Tap the bookmark button while listening.", Modifier.padding(horizontal = 16.dp)) }
                 items(marks, key = { it.id }) { m ->
@@ -364,7 +382,7 @@ private fun PlayerScreen(onBack: () -> Unit) {
                 val st = Store.bookStats(book, p.index, pos, dur.takeIf { it > 0 })
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (st.remainingMs != null) "${(st.fraction * 100).toInt()}% • ${fmtLeft(st.remainingMs)} left in book" else "${(st.fraction * 100).toInt()}% of book",
+                    if (st.remainingMs != null) "${(st.fraction * 100).toInt()}% • ${if (st.exact) "" else "~"}${fmtLeft(st.remainingMs)} left in book" else "${(st.fraction * 100).toInt()}% of book",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -383,7 +401,7 @@ private fun PlayerScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(12.dp))
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { c?.seekToPreviousMediaItem() }) { Icon(Icons.Filled.SkipPrevious, "Previous file") }
+                IconButton(onClick = { AppModel.previous() }) { Icon(Icons.Filled.SkipPrevious, "Previous chapter or file") }
                 SkipButton(back = true, seconds = Store.skipBackSec) { AppModel.skipBack() }
                 FilledIconButton(
                     onClick = { if (c?.isPlaying == true) c.pause() else c?.play() },
@@ -393,7 +411,7 @@ private fun PlayerScreen(onBack: () -> Unit) {
                     else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(40.dp))
                 }
                 SkipButton(back = false, seconds = Store.skipForwardSec) { AppModel.skipForward() }
-                IconButton(onClick = { c?.seekToNextMediaItem() }) { Icon(Icons.Filled.SkipNext, "Next file") }
+                IconButton(onClick = { AppModel.next() }) { Icon(Icons.Filled.SkipNext, "Next chapter or file") }
             }
             Spacer(Modifier.height(20.dp))
 

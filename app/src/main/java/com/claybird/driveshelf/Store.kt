@@ -51,12 +51,15 @@ data class Bookmark(
 /** What gets mirrored to Drive's hidden appDataFolder so other devices pick up where you left off. */
 data class SyncData(val progress: Map<String, Progress>, val bookmarks: List<Bookmark>)
 
-data class BookStats(val fraction: Float, val remainingMs: Long?)
+data class BookStats(val fraction: Float, val remainingMs: Long?, val exact: Boolean = false)
+
+data class Chapter(val startMs: Long, val title: String)
 
 /** Everything persisted on the phone is small JSON in SharedPreferences. No audio is stored here. */
 object Store {
     private lateinit var sp: SharedPreferences
     private var durations: MutableMap<String, Long>? = null
+    private var chapterCache: MutableMap<String, List<Chapter>>? = null
 
     @Synchronized
     fun init(ctx: Context) {
@@ -164,6 +167,49 @@ object Store {
         sp.edit().putString("durations", o.toString()).apply()
     }
 
+    // ---- chapters read from m4b metadata. Absent = not scanned yet; empty = scanned, none found. ----
+
+    @Synchronized
+    private fun chapterMap(): MutableMap<String, List<Chapter>> {
+        chapterCache?.let { return it }
+        val m = mutableMapOf<String, List<Chapter>>()
+        runCatching {
+            val o = JSONObject(sp.getString("chapters", null) ?: "{}")
+            o.keys().forEach { k ->
+                val arr = o.getJSONArray(k)
+                m[k] = (0 until arr.length()).map { i ->
+                    val c = arr.getJSONArray(i)
+                    Chapter(c.getLong(0), c.getString(1))
+                }
+            }
+        }
+        chapterCache = m
+        return m
+    }
+
+    @Synchronized
+    fun chapters(fileId: String): List<Chapter>? = chapterMap()[fileId]
+
+    @Synchronized
+    fun setChapters(fileId: String, list: List<Chapter>) {
+        val m = chapterMap()
+        m[fileId] = list
+        val o = JSONObject()
+        m.forEach { (k, v) ->
+            val arr = JSONArray()
+            v.forEach { arr.put(JSONArray().put(it.startMs).put(it.title)) }
+            o.put(k, arr)
+        }
+        sp.edit().putString("chapters", o.toString()).apply()
+    }
+
+    /** Index of the chapter containing posMs. */
+    fun chapterAt(chapters: List<Chapter>, posMs: Long): Int {
+        var idx = 0
+        for (i in chapters.indices) if (chapters[i].startMs <= posMs) idx = i
+        return idx
+    }
+
     /**
      * Whole-book progress. Files whose length is unknown are estimated from the bitrate of files we
      * have already heard, so the number firms up as you listen.
@@ -188,11 +234,12 @@ object Store {
         if (ests.any { it == null }) {
             return BookStats(idx.toFloat() / files.size, null)
         }
+        val exact = files.indices.all { known(it) != null }
         val total = ests.sumOf { it!! }
         if (total <= 0) return BookStats(0f, null)
         val before = (0 until idx).sumOf { ests[it]!! }
         val elapsed = (before + posMs).coerceIn(0L, total)
-        return BookStats(elapsed.toFloat() / total, total - elapsed)
+        return BookStats(elapsed.toFloat() / total, total - elapsed, exact)
     }
 
     // ---- listening progress ----

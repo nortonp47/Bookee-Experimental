@@ -46,6 +46,10 @@ object AppModel {
     val state = MutableStateFlow(UiState())
     val player = MutableStateFlow(PlayerUi())
 
+    /** Bumps whenever the indexer learns a new duration or chapter list, so the UI recomputes. */
+    val indexVersion = MutableStateFlow(0)
+    private var indexJob: Job? = null
+
     var controller: MediaController? = null
         private set
 
@@ -141,7 +145,18 @@ object AppModel {
         scope.launch {
             Sync.run()
             state.value = state.value.copy(progress = Store.progress(), bookmarks = activeBookmarks())
-            if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary()
+            if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary() else startIndexing()
+        }
+    }
+
+    /** Background pass that learns exact lengths and chapters. Safe to call repeatedly. */
+    fun startIndexing() {
+        if (indexJob?.isActive == true) return
+        val prog = Store.progress()
+        val ordered = state.value.books.sortedByDescending { prog[it.id]?.takeIf { p -> !p.finished }?.updatedAt ?: 0L }
+        if (ordered.isEmpty()) return
+        indexJob = scope.launch(Dispatchers.IO) {
+            Indexer.run(ordered) { indexVersion.value = indexVersion.value + 1 }
         }
     }
 
@@ -168,6 +183,7 @@ object AppModel {
                     message = if (books.isEmpty()) "No audio files found in that folder." else null,
                 )
                 withKotlinIo { Offline.refresh(appCtx, books) }
+                startIndexing()
             } catch (e: Exception) {
                 state.value = state.value.copy(message = "Could not read Drive: ${e.message}")
             } finally {
@@ -248,6 +264,45 @@ object AppModel {
     fun jumpTo(fileIndex: Int, positionMs: Long) {
         val c = controller ?: return
         c.seekTo(fileIndex, positionMs)
+        c.play()
+    }
+
+    private fun currentChapters(): List<Chapter> {
+        val id = controller?.currentMediaItem?.mediaId?.split("|")?.getOrNull(2) ?: return emptyList()
+        return Store.chapters(id) ?: emptyList()
+    }
+
+    /** Restarts the chapter, or goes to the previous chapter/file if already near the start. */
+    fun previous() {
+        val c = controller ?: return
+        val chs = currentChapters()
+        if (chs.size >= 2) {
+            val pos = c.currentPosition
+            val i = Store.chapterAt(chs, pos)
+            when {
+                pos - chs[i].startMs > 3_000 -> c.seekTo(chs[i].startMs)
+                i > 0 -> c.seekTo(chs[i - 1].startMs)
+                else -> c.seekToPreviousMediaItem()
+            }
+        } else {
+            c.seekToPreviousMediaItem()
+        }
+    }
+
+    fun next() {
+        val c = controller ?: return
+        val chs = currentChapters()
+        if (chs.size >= 2) {
+            val i = Store.chapterAt(chs, c.currentPosition)
+            if (i + 1 < chs.size) c.seekTo(chs[i + 1].startMs) else c.seekToNextMediaItem()
+        } else {
+            c.seekToNextMediaItem()
+        }
+    }
+
+    fun seekInFile(posMs: Long) {
+        val c = controller ?: return
+        c.seekTo(posMs)
         c.play()
     }
 
