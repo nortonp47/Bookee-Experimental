@@ -1,0 +1,63 @@
+package com.claybird.driveshelf
+
+import android.Manifest
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.platform.LocalContext
+import com.google.android.gms.auth.api.identity.Identity
+
+class MainActivity : ComponentActivity() {
+
+    private val authLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        try {
+            val r = Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.data)
+            Auth.accept(r)
+            AppModel.onSignedIn()
+        } catch (e: Exception) {
+            AppModel.setMessage("Sign-in failed: ${e.message}")
+        }
+    }
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppModel.init(this)
+        AppModel.trySilentSignIn()
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+
+        setContent {
+            val dark = isSystemInDarkTheme()
+            val ctx = LocalContext.current
+            val scheme = when {
+                Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            MaterialTheme(colorScheme = scheme) { App(onSignIn = ::signIn) }
+        }
+    }
+
+    private fun signIn() {
+        Identity.getAuthorizationClient(this).authorize(Auth.request())
+            .addOnSuccessListener { r ->
+                if (r.hasResolution()) {
+                    authLauncher.launch(IntentSenderRequest.Builder(r.pendingIntent!!.intentSender).build())
+                } else {
+                    Auth.accept(r)
+                    AppModel.onSignedIn()
+                }
+            }
+            .addOnFailureListener { AppModel.setMessage("Sign-in failed: ${it.message}") }
+    }
+}

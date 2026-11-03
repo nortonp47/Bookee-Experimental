@@ -1,0 +1,220 @@
+package com.claybird.driveshelf
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.android.gms.auth.api.identity.Identity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+data class UiState(
+    val signedIn: Boolean = false,
+    val busy: Boolean = false,
+    val message: String? = null,
+    val rootName: String? = null,
+    val books: List<Book> = emptyList(),
+    val progress: Map<String, Progress> = emptyMap(),
+)
+
+data class PlayerUi(
+    val hasMedia: Boolean = false,
+    val isPlaying: Boolean = false,
+    val bookTitle: String = "",
+    val title: String = "",
+    val index: Int = 0,
+    val count: Int = 0,
+    val speed: Float = 1f,
+    val sleepLabel: String? = null,
+)
+
+/** Process-wide state. The player itself lives in PlaybackService; this talks to it via MediaController. */
+object AppModel {
+    val state = MutableStateFlow(UiState())
+    val player = MutableStateFlow(PlayerUi())
+
+    var controller: MediaController? = null
+        private set
+
+    private lateinit var appCtx: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var sleepJob: Job? = null
+    private var sleepAtEnd = false
+    private var started = false
+
+    fun init(ctx: Context) {
+        if (started) return
+        started = true
+        appCtx = ctx.applicationContext
+        Store.init(appCtx)
+        DriveApi.init(appCtx)
+        state.value = UiState(rootName = Store.rootName, books = Store.library(), progress = Store.progress())
+
+        val token = SessionToken(appCtx, ComponentName(appCtx, PlaybackService::class.java))
+        val f = MediaController.Builder(appCtx, token).buildAsync()
+        f.addListener({
+            val c = f.get()
+            controller = c
+            c.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = refreshPlayer()
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
+                ) {
+                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && sleepAtEnd) {
+                        sleepAtEnd = false
+                        c.pause()
+                        refreshPlayer()
+                    }
+                }
+            })
+            refreshPlayer()
+        }, ContextCompat.getMainExecutor(appCtx))
+
+        // The service writes progress to Store; mirror it into UI state.
+        scope.launch {
+            while (true) {
+                delay(2_000)
+                val p = Store.progress()
+                if (p != state.value.progress) state.value = state.value.copy(progress = p)
+            }
+        }
+    }
+
+    private fun refreshPlayer() {
+        val c = controller ?: return
+        player.value = PlayerUi(
+            hasMedia = c.mediaItemCount > 0,
+            isPlaying = c.isPlaying,
+            bookTitle = c.mediaMetadata.albumTitle?.toString().orEmpty(),
+            title = c.mediaMetadata.title?.toString().orEmpty(),
+            index = c.currentMediaItemIndex,
+            count = c.mediaItemCount,
+            speed = c.playbackParameters.speed,
+            sleepLabel = player.value.sleepLabel,
+        )
+    }
+
+    fun setMessage(m: String?) {
+        state.value = state.value.copy(message = m)
+    }
+
+    // ---- sign-in ----
+
+    fun trySilentSignIn() {
+        Identity.getAuthorizationClient(appCtx).authorize(Auth.request())
+            .addOnSuccessListener { r ->
+                if (!r.hasResolution()) {
+                    Auth.accept(r)
+                    onSignedIn()
+                }
+            }
+    }
+
+    fun onSignedIn() {
+        state.value = state.value.copy(signedIn = true, message = null)
+        scope.launch {
+            Sync.run()
+            state.value = state.value.copy(progress = Store.progress())
+            if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary()
+        }
+    }
+
+    // ---- library ----
+
+    fun chooseRoot(id: String, name: String) {
+        Store.rootId = id
+        Store.rootName = name
+        state.value = state.value.copy(rootName = name, books = emptyList())
+        refreshLibrary()
+    }
+
+    fun refreshLibrary() {
+        val id = Store.rootId ?: return
+        val name = Store.rootName ?: "Audiobooks"
+        if (state.value.busy) return
+        state.value = state.value.copy(busy = true, message = null)
+        scope.launch {
+            try {
+                val books = Library.scan(id, name)
+                Store.saveLibrary(books)
+                state.value = state.value.copy(
+                    books = books,
+                    message = if (books.isEmpty()) "No audio files found in that folder." else null,
+                )
+            } catch (e: Exception) {
+                state.value = state.value.copy(message = "Could not read Drive: ${e.message}")
+            } finally {
+                state.value = state.value.copy(busy = false)
+            }
+        }
+    }
+
+    // ---- playback ----
+
+    fun isLoaded(book: Book): Boolean {
+        val c = controller ?: return false
+        return c.currentMediaItem?.mediaId?.startsWith(book.id + "|") == true
+    }
+
+    fun play(book: Book) {
+        val c = controller ?: return
+        if (isLoaded(book)) {
+            c.play()
+            return
+        }
+        val saved = Store.progress()[book.id]
+        val resume = saved != null && !saved.finished
+        val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
+        // Back up a few seconds on resume so you hear the sentence you were in the middle of.
+        val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+        val items = book.files.mapIndexed { i, f ->
+            MediaItem.Builder()
+                .setMediaId("${book.id}|$i|${f.id}")
+                .setUri(DriveApi.mediaUrl(f.id))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(f.name.substringBeforeLast('.'))
+                        .setArtist(book.title)
+                        .setAlbumTitle(book.title)
+                        .build(),
+                )
+                .build()
+        }
+        c.setMediaItems(items, idx, pos)
+        c.setPlaybackSpeed(Store.speed)
+        c.prepare()
+        c.play()
+    }
+
+    fun setSpeed(s: Float) {
+        Store.speed = s
+        controller?.setPlaybackSpeed(s)
+        refreshPlayer()
+    }
+
+    fun setSleep(minutes: Int?, atEndOfFile: Boolean = false) {
+        sleepJob?.cancel()
+        sleepAtEnd = atEndOfFile
+        when {
+            minutes != null -> {
+                player.value = player.value.copy(sleepLabel = "$minutes min")
+                sleepJob = scope.launch {
+                    delay(minutes * 60_000L)
+                    controller?.pause()
+                    player.value = player.value.copy(sleepLabel = null)
+                }
+            }
+            atEndOfFile -> player.value = player.value.copy(sleepLabel = "End of file")
+            else -> player.value = player.value.copy(sleepLabel = null)
+        }
+    }
+}

@@ -1,0 +1,69 @@
+package com.claybird.driveshelf
+
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+object Library {
+    private val EXT = setOf("mp3", "m4a", "m4b", "aac", "ogg", "opus", "flac", "wav", "wma")
+
+    private fun isAudio(i: DriveItem) =
+        !i.isFolder && (i.mimeType.startsWith("audio/") || i.name.substringAfterLast('.', "").lowercase() in EXT)
+
+    /** "Chapter 2" sorts before "Chapter 10". */
+    private val natural = Comparator<String> { a, b ->
+        val ra = Regex("\\d+|\\D+").findAll(a.lowercase()).map { it.value }.toList()
+        val rb = Regex("\\d+|\\D+").findAll(b.lowercase()).map { it.value }.toList()
+        for (k in 0 until minOf(ra.size, rb.size)) {
+            val x = ra[k]; val y = rb[k]
+            val c = if (x[0].isDigit() && y[0].isDigit())
+                x.toBigInteger().compareTo(y.toBigInteger()).takeIf { it != 0 } ?: x.length.compareTo(y.length)
+            else x.compareTo(y)
+            if (c != 0) return@Comparator c
+        }
+        ra.size.compareTo(rb.size)
+    }
+
+    /**
+     * Rules: a loose audio file directly in the chosen root is its own book (single m4b/mp3).
+     * Any folder that contains audio files is one book, its files played in natural name order.
+     * Folders are searched up to 4 levels deep, so Author/Series/Book layouts work.
+     */
+    suspend fun scan(rootId: String, rootName: String): List<Book> = withContext(Dispatchers.IO) {
+        val out = mutableListOf<Book>()
+        fun walk(id: String, name: String, depth: Int) {
+            val kids = DriveApi.listChildren(id)
+            val audio = kids.filter(::isAudio).sortedWith { a, b -> natural.compare(a.name, b.name) }
+            if (depth == 0) {
+                audio.forEach { f ->
+                    out += Book(f.id, f.name.substringBeforeLast('.'), listOf(AudioFile(f.id, f.name, f.size)))
+                }
+            } else if (audio.isNotEmpty()) {
+                out += Book(id, name, audio.map { AudioFile(it.id, it.name, it.size) })
+            }
+            if (depth < 4) {
+                kids.filter { it.isFolder }.sortedBy { it.name.lowercase() }.forEach { walk(it.id, it.name, depth + 1) }
+            }
+        }
+        walk(rootId, rootName, 0)
+        out.sortedBy { it.title.lowercase() }
+    }
+}
+
+/** Pull remote progress, keep the newest per book, push back if we had anything newer. */
+object Sync {
+    private val lock = Mutex()
+
+    suspend fun run(): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!lock.tryLock()) return@withContext Result.success(Unit)
+        try {
+            runCatching {
+                val remote = DriveApi.readProgress()
+                val merged = Store.mergeProgress(remote)
+                if (merged != remote) DriveApi.writeProgress(merged)
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+}
