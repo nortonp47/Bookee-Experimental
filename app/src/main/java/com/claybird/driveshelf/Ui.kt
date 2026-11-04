@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.claybird.driveshelf
 
@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,13 +99,15 @@ fun App(onSignIn: () -> Unit) {
 }
 
 @Composable
-private fun Cover(coverId: String?, title: String, size: Dp) {
+private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit)? = null) {
     val ctx = LocalContext.current
-    val bmp by produceState<Bitmap?>(null, coverId) {
-        value = coverId?.let { Covers.bitmap(ctx, it) }
+    val version by Covers.version.collectAsState()
+    val bmp by produceState<Bitmap?>(null, book?.id, version) {
+        value = book?.let { Covers.bitmap(ctx, it) }
     }
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+        Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer)
+            .then(if (onLongPress != null) Modifier.combinedClickable(onClick = {}, onLongClick = onLongPress) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         val b = bmp
@@ -226,7 +230,7 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
     }
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
-        leadingContent = { Cover(book.coverId, book.title, 56.dp) },
+        leadingContent = { Cover(book, book.title, 56.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
@@ -273,6 +277,14 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
                 Text("Headset and notification buttons pick this up next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                var online by remember { mutableStateOf(Store.onlineCovers) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Find missing covers online")
+                        Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
+                }
             }
         },
     )
@@ -368,7 +380,12 @@ private fun PlayerScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Cover(book?.coverId, p.bookTitle, 200.dp)
+            val coverVersion by Covers.version.collectAsState()
+            val alternatives = remember(book?.id, coverVersion) { book?.let { Covers.alternatives(it) } ?: 0 }
+            Cover(book, p.bookTitle, 200.dp, onLongPress = if (alternatives > 1) ({ book?.let { Covers.next(it) } }) else null)
+            if (alternatives > 1) {
+                Text("Hold the cover to try another", style = MaterialTheme.typography.labelSmall)
+            }
             Spacer(Modifier.height(20.dp))
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))

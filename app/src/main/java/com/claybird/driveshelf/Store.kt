@@ -55,6 +55,9 @@ data class BookStats(val fraction: Float, val remainingMs: Long?, val exact: Boo
 
 data class Chapter(val startMs: Long, val title: String)
 
+/** Candidate covers found online for a book that has none in Drive. [index] is the one in use. */
+data class OnlineCover(val urls: List<String>, val index: Int, val checkedAt: Long)
+
 /** Everything persisted on the phone is small JSON in SharedPreferences. No audio is stored here. */
 object Store {
     private lateinit var sp: SharedPreferences
@@ -88,6 +91,30 @@ object Store {
     var skipForwardSec: Int
         get() = sp.getInt("skip_fwd", 30)
         set(v) { sp.edit().putInt("skip_fwd", v).apply() }
+
+    /** Look up covers online for books without one. Sends only the book title to audiobookcovers.com. */
+    var onlineCovers: Boolean
+        get() = sp.getBoolean("online_covers", true)
+        set(v) { sp.edit().putBoolean("online_covers", v).apply() }
+
+    @Synchronized
+    fun onlineCover(bookId: String): OnlineCover? {
+        val raw = sp.getString("online_covers_map", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw).optJSONObject(bookId) ?: return null
+            val arr = o.getJSONArray("u")
+            OnlineCover((0 until arr.length()).map { arr.getString(it) }, o.optInt("i", 0), o.optLong("t", 0L))
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun setOnlineCover(bookId: String, oc: OnlineCover) {
+        val root = runCatching { JSONObject(sp.getString("online_covers_map", null) ?: "{}") }.getOrDefault(JSONObject())
+        val arr = JSONArray()
+        oc.urls.forEach { arr.put(it) }
+        root.put(bookId, JSONObject().put("u", arr).put("i", oc.index).put("t", oc.checkedAt))
+        sp.edit().putString("online_covers_map", root.toString()).apply()
+    }
 
     // ---- per-book speed ----
 

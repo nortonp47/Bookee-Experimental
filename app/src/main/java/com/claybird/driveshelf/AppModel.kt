@@ -215,7 +215,7 @@ object AppModel {
         }
         scope.launch {
             // Cover goes to the lock-screen/notification art as a file URI (nothing big crosses IPC).
-            val art = book.coverId?.let { Covers.ensure(appCtx, it) }?.let { Uri.fromFile(it) }
+            val art = Covers.fileFor(appCtx, book)?.let { Uri.fromFile(it) }
             val saved = Store.progress()[book.id]
             val resume = saved != null && !saved.finished
             val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
