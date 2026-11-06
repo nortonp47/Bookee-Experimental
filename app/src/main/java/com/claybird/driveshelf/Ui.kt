@@ -219,7 +219,7 @@ private fun LibraryScreen(
         },
         bottomBar = {
             if (p.hasMedia) {
-                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(color = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
                         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             IconButton(onClick = { AppModel.skipBack() }, modifier = Modifier.size(52.dp)) {
