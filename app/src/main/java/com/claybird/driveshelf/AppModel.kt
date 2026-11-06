@@ -229,6 +229,26 @@ object AppModel {
         return state.value.books.firstOrNull { it.id == id }
     }
 
+    fun markFinished(book: Book) = markProgress(book) { Progress(book.id, book.files.lastIndex, 0L, System.currentTimeMillis(), true) }
+
+    fun markUnplayed(book: Book) = markProgress(book) { Progress(book.id, 0, 0L, System.currentTimeMillis(), false) }
+
+    private fun markProgress(book: Book, make: () -> Progress) {
+        val c = controller
+        val loaded = isLoaded(book)
+        // If it's the book in the player, unload it first so the player can't write its old position back over this.
+        if (loaded && c != null) {
+            c.stop()
+            c.clearMediaItems()
+        }
+        scope.launch {
+            if (loaded) delay(600)
+            Store.saveProgress(make())
+            state.value = state.value.copy(progress = Store.progress())
+            withContext(Dispatchers.IO) { Sync.run() }
+        }
+    }
+
     private var foreground = false
 
     /** Called when the app comes on screen / leaves it. Bringing it on screen puts the media tile back. */
@@ -244,7 +264,7 @@ object AppModel {
             if (c.playbackState == Player.STATE_IDLE) c.prepare()
             return
         }
-        val prog = Store.progress().values.filter { !it.finished }.maxByOrNull { it.updatedAt } ?: return
+        val prog = Store.progress().values.filter { !it.finished && !it.unplayed }.maxByOrNull { it.updatedAt } ?: return
         val book = state.value.books.firstOrNull { it.id == prog.bookId && it.id !in state.value.hidden } ?: return
         play(book, autoPlay = false)
     }

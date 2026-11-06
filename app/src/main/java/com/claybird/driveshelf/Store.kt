@@ -16,6 +16,9 @@ data class Progress(
     val updatedAt: Long,
     val finished: Boolean,
 ) {
+    /** "Mark as unplayed" is stored as a newest-wins record at the very start, so it syncs like any other progress. */
+    val unplayed: Boolean get() = !finished && fileIndex == 0 && positionMs == 0L
+
     fun toJson(): JSONObject = JSONObject()
         .put("b", bookId).put("i", fileIndex).put("p", positionMs)
         .put("t", updatedAt).put("f", finished)

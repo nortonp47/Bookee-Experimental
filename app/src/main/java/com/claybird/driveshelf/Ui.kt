@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -165,7 +166,7 @@ private fun LibraryScreen(
     // Books you're in the middle of come first, most recent on top; the rest alphabetically.
     val sorted = remember(s.books, s.progress, s.hidden) {
         s.books.filter { it.id !in s.hidden }.sortedWith(
-            compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished }?.updatedAt ?: 0L }
+            compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished && !pr.unplayed }?.updatedAt ?: 0L }
                 .thenBy { it.title.lowercase() },
         )
     }
@@ -597,10 +598,10 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
 
     val iv by AppModel.indexVersion.collectAsState()
     val stats = remember(book, prog, iv) {
-        if (prog != null && !prog.finished) Store.bookStats(book, prog.fileIndex, prog.positionMs, null) else null
+        if (prog != null && !prog.finished && !prog.unplayed) Store.bookStats(book, prog.fileIndex, prog.positionMs, null) else null
     }
     val sub = when {
-        prog == null -> if (book.files.size == 1) "Not started" else "${book.files.size} parts"
+        prog == null || prog.unplayed -> if (book.files.size == 1) "Not started" else "${book.files.size} parts"
         prog.finished -> "Finished"
         stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${if (stats.exact) "" else "~"}${fmtLeft(stats.remainingMs)} left"
         book.files.size == 1 -> fmt(prog.positionMs)
@@ -621,11 +622,21 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
         },
         trailingContent = {
             val dl = downloads[book.id]
-            IconButton(onClick = { AppModel.togglePin(book) }) {
-                when {
-                    dl != null -> CircularProgressIndicator(progress = { dl }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    book.id in offline -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
-                    else -> Icon(Icons.Filled.Download, "Save offline")
+            var menu by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
+                        DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
+                    }
+                }
+                IconButton(onClick = { AppModel.togglePin(book) }) {
+                    when {
+                        dl != null -> CircularProgressIndicator(progress = { dl }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        book.id in offline -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
+                        else -> Icon(Icons.Filled.Download, "Save offline")
+                    }
                 }
             }
         },
