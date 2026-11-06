@@ -5,6 +5,14 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -163,12 +171,46 @@ private fun LibraryScreen(
     val p by AppModel.player.collectAsState()
     var settings by remember { mutableStateOf(false) }
 
-    // Books you're in the middle of come first, most recent on top; the rest alphabetically.
-    val sorted = remember(s.books, s.progress, s.hidden) {
-        s.books.filter { it.id !in s.hidden }.sortedWith(
-            compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished && !pr.unplayed }?.updatedAt ?: 0L }
-                .thenBy { it.title.lowercase() },
-        )
+    var grid by remember { mutableStateOf(Store.libraryGrid) }
+    var sortMode by remember { mutableStateOf(Store.sortMode) }
+    var order by remember { mutableStateOf(Store.bookOrder) }
+    var reordering by remember { mutableStateOf(false) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var flippedId by remember { mutableStateOf<String?>(null) }
+
+    // Default: books you're in the middle of first (most recent on top), the rest alphabetically.
+    val sorted = remember(s.books, s.progress, s.hidden, sortMode, order) {
+        val vis = s.books.filter { it.id !in s.hidden }
+        when (sortMode) {
+            "title" -> vis.sortedBy { it.title.lowercase() }
+            "custom" -> {
+                val idx = order.withIndex().associate { it.value to it.index }
+                vis.sortedWith(compareBy<Book> { idx[it.id] ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+            }
+            else -> vis.sortedWith(
+                compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished && !pr.unplayed }?.updatedAt ?: 0L }
+                    .thenBy { it.title.lowercase() },
+            )
+        }
+    }
+
+    fun setSort(m: String) { sortMode = m; Store.sortMode = m }
+    fun startRearranging() {
+        val ids = sorted.map { it.id }
+        order = ids + order.filter { it !in ids }
+        Store.bookOrder = order
+        setSort("custom")
+        flippedId = null
+        reordering = true
+    }
+    fun move(book: Book, delta: Int) {
+        val ids = sorted.map { it.id }.toMutableList()
+        val i = ids.indexOf(book.id)
+        val j = i + delta
+        if (i < 0 || j !in ids.indices) return
+        ids.removeAt(i); ids.add(j, book.id)
+        order = ids + order.filter { it !in ids }
+        Store.bookOrder = order
     }
 
     val iv by AppModel.indexVersion.collectAsState()
@@ -208,6 +250,25 @@ private fun LibraryScreen(
             TopAppBar(
                 title = { Text("Bookee") },
                 actions = {
+                    if (tab == 0 && s.signedIn && s.books.isNotEmpty()) {
+                        if (reordering) {
+                            TextButton(onClick = { reordering = false }) { Text("Done") }
+                        } else {
+                            IconButton(onClick = { grid = !grid; Store.libraryGrid = grid; flippedId = null }) {
+                                Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, if (grid) "List view" else "Tile view")
+                            }
+                            Box {
+                                IconButton(onClick = { sortMenu = true }) { Icon(Icons.Filled.SwapVert, "Sort and reorder") }
+                                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                                    DropdownMenuItem(text = { Text((if (sortMode == "recent") "✓ " else "") + "Recently played first") }, onClick = { sortMenu = false; setSort("recent") })
+                                    DropdownMenuItem(text = { Text((if (sortMode == "title") "✓ " else "") + "Title A–Z") }, onClick = { sortMenu = false; setSort("title") })
+                                    DropdownMenuItem(text = { Text((if (sortMode == "custom") "✓ " else "") + "My order") }, onClick = { sortMenu = false; setSort("custom") })
+                                    HorizontalDivider()
+                                    DropdownMenuItem(text = { Text("Rearrange…") }, onClick = { sortMenu = false; startRearranging() })
+                                }
+                            }
+                        }
+                    }
                     if (s.signedIn) {
                         IconButton(onClick = onManage) { Icon(Icons.Filled.VisibilityOff, "Choose which books show") }
                         IconButton(onClick = onPickFolder) { Icon(Icons.Filled.Folder, "Choose folder") }
@@ -254,11 +315,32 @@ private fun LibraryScreen(
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onClick = onManage) { Text("Choose which books show") }
                 }
+                tab == 0 && grid -> LazyVerticalGrid(
+                    GridCells.Adaptive(112.dp), Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (p.hasMedia) 190.dp else 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(sorted, key = { it.id }) { book ->
+                        BookTile(
+                            book, s.progress[book.id],
+                            flipped = flippedId == book.id && !reordering,
+                            reordering = reordering,
+                            first = sorted.first().id == book.id, last = sorted.last().id == book.id,
+                            onFlip = { flippedId = if (flippedId == book.id) null else book.id },
+                            onMove = { d -> move(book, d) },
+                            onPlay = { AppModel.play(book); onOpenPlayer() },
+                        )
+                    }
+                }
                 tab == 0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
                     items(sorted, key = { it.id }) { book ->
-                        BookRow(book, s.progress[book.id]) {
-                            AppModel.play(book)
-                            onOpenPlayer()
+                        if (reordering) {
+                            ReorderRow(book, sorted.first().id == book.id, sorted.last().id == book.id) { d -> move(book, d) }
+                        } else {
+                            BookRow(book, s.progress[book.id]) {
+                                AppModel.play(book)
+                                onOpenPlayer()
+                            }
                         }
                         HorizontalDivider()
                     }
@@ -589,6 +671,97 @@ private fun Centered(content: @Composable () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) { content() }
+}
+
+@Composable
+private fun ReorderRow(book: Book, first: Boolean, last: Boolean, onMove: (Int) -> Unit) {
+    ListItem(
+        leadingContent = { Cover(book, book.title, 56.dp) },
+        headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        trailingContent = {
+            Row {
+                IconButton(onClick = { onMove(-1) }, enabled = !first) { Icon(Icons.Filled.ArrowUpward, "Move up") }
+                IconButton(onClick = { onMove(1) }, enabled = !last) { Icon(Icons.Filled.ArrowDownward, "Move down") }
+            }
+        },
+    )
+}
+
+/** A book on the shelf. Tap the cover and it flips over to show the title and a Play / Resume button. */
+@Composable
+private fun BookTile(
+    book: Book, prog: Progress?, flipped: Boolean, reordering: Boolean, first: Boolean, last: Boolean,
+    onFlip: () -> Unit, onMove: (Int) -> Unit, onPlay: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val version by Covers.version.collectAsState()
+    val bmp by produceState<Bitmap?>(null, book.id, version) { value = Covers.bitmap(ctx, book) }
+    val rot by androidx.compose.animation.core.animateFloatAsState(
+        if (flipped) 180f else 0f, androidx.compose.animation.core.tween(450), label = "flip",
+    )
+    val offline by Offline.done.collectAsState()
+    val iv by AppModel.indexVersion.collectAsState()
+    val started = prog != null && !prog.finished && !prog.unplayed
+    val stats = remember(book, prog, iv) { if (started) Store.bookStats(book, prog!!.fileIndex, prog.positionMs, null) else null }
+    val status = when {
+        prog == null || prog.unplayed -> "Not started"
+        prog.finished -> "Finished"
+        stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${fmtLeft(stats.remainingMs)} left"
+        else -> "In progress"
+    }
+    var menu by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    Column {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1f)
+                .graphicsLayer { rotationY = rot; cameraDistance = 14f * density }
+                .shadow(6.dp, shape).clip(shape)
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .clickable(enabled = !reordering, onClick = onFlip),
+        ) {
+            if (rot <= 90f) {
+                val b = bmp
+                if (b != null) Image(b.asImageBitmap(), book.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
+                }
+                if (reordering) {
+                    Row(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { onMove(-1) }, enabled = !first) { Icon(Icons.Filled.ChevronLeft, "Move earlier", tint = Color.White) }
+                        IconButton(onClick = { onMove(1) }, enabled = !last) { Icon(Icons.Filled.ChevronRight, "Move later", tint = Color.White) }
+                    }
+                }
+            } else {
+                Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.padding(8.dp)) {
+                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(book.title, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(status, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Button(onClick = onPlay, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
+                            Text(if (started) "Resume" else if (prog?.finished == true) "Play again" else "Play")
+                        }
+                    }
+                    Box(Modifier.align(Alignment.TopEnd)) {
+                        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp)) }
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
+                            DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
+                            DropdownMenuItem(
+                                text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
+                                onClick = { menu = false; AppModel.togglePin(book) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        // The shelf: a thin ledge under each book, with reading progress sitting on it.
+        if (stats != null) LinearProgressIndicator(progress = { stats.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
+        else Spacer(Modifier.height(9.dp))
+        Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(4.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(2.dp)))
+    }
 }
 
 @Composable

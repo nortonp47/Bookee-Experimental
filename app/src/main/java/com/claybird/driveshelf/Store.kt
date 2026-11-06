@@ -111,6 +111,19 @@ object Store {
         get() = sp.getInt("skip_fwd", 30)
         set(v) { sp.edit().putInt("skip_fwd", v).apply() }
 
+    /** Library layout (tiles vs list), sort mode (recent | title | custom) and the hand-made order. */
+    var libraryGrid: Boolean
+        get() = sp.getBoolean("lib_grid", false)
+        set(v) { sp.edit().putBoolean("lib_grid", v).apply() }
+
+    var sortMode: String
+        get() = sp.getString("sort_mode", "recent") ?: "recent"
+        set(v) { sp.edit().putString("sort_mode", v).apply() }
+
+    var bookOrder: List<String>
+        get() = runCatching { JSONArray(sp.getString("book_order", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
+        set(v) { sp.edit().putString("book_order", JSONArray(v).toString()).apply() }
+
     /** Look up covers online for books without one. Sends only the book title to audiobookcovers.com. */
     var onlineCovers: Boolean
         get() = sp.getBoolean("online_covers", true)
