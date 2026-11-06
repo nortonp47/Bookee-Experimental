@@ -808,7 +808,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
         }
     }
 
-    Scaffold(
+        topBar = {
             TopAppBar(
                 title = {},
             TopAppBar(
