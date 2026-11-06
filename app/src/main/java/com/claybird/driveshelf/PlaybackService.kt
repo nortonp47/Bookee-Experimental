@@ -3,6 +3,7 @@
 package com.claybird.driveshelf
 
 import android.content.Context
+import android.app.PendingIntent
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -89,7 +90,13 @@ class PlaybackService : MediaLibraryService() {
             }
         })
 
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()
+        // Tapping the notification / quick-settings media tile opens the app.
+        val open = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        session = MediaLibrarySession.Builder(this, player, LibraryCallback()).setSessionActivity(open).build()
 
         scope.launch {
             var ticks = 0
