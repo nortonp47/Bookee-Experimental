@@ -61,6 +61,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -68,6 +70,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -89,8 +92,11 @@ import kotlinx.coroutines.withContext
 @Composable
 fun App(onSignIn: () -> Unit) {
     var screen by remember { mutableStateOf("library") }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var reading by remember { mutableStateOf<Ebook?>(null) }
     BackHandler(enabled = screen != "library") { screen = "library" }
     when (screen) {
+        "reader" -> reading?.let { ReaderScreen(it, onBack = { screen = "library"; AppModel.refreshEbookState() }) }
         "player" -> PlayerScreen(onBack = { screen = "library" })
         "picker" -> PickerScreen(onDone = { screen = "library" })
         "manage" -> ManageScreen(onBack = { screen = "library" })
@@ -99,6 +105,9 @@ fun App(onSignIn: () -> Unit) {
             onPickFolder = { screen = "picker" },
             onOpenPlayer = { screen = "player" },
             onManage = { screen = "manage" },
+            tab = tab,
+            onTab = { tab = it },
+            onOpenBook = { reading = it; screen = "reader" },
         )
     }
 }
@@ -125,7 +134,10 @@ private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit
 }
 
 @Composable
-private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit) {
+private fun LibraryScreen(
+    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit,
+    tab: Int, onTab: (Int) -> Unit, onOpenBook: (Ebook) -> Unit,
+) {
     val s by AppModel.state.collectAsState()
     val p by AppModel.player.collectAsState()
     var settings by remember { mutableStateOf(false) }
@@ -135,6 +147,15 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
         s.books.filter { it.id !in s.hidden }.sortedWith(
             compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished }?.updatedAt ?: 0L }
                 .thenBy { it.title.lowercase() },
+        )
+    }
+
+    val iv by AppModel.indexVersion.collectAsState()
+    val sortedEbooks = remember(s.ebooks, s.ebookPos, s.hidden, iv) {
+        fun titleOf(b: Ebook) = EbookStore.meta(b.id)?.title?.takeIf { it.isNotBlank() } ?: b.fileTitle
+        s.ebooks.filter { it.id !in s.hidden }.sortedWith(
+            compareByDescending<Ebook> { s.ebookPos[it.id]?.takeIf { p -> !p.finished }?.updatedAt ?: 0L }
+                .thenBy { titleOf(it).lowercase() },
         )
     }
 
@@ -179,33 +200,53 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
             if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             s.message?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
 
+            val noRoot = s.rootName == null
+            if (s.signedIn && !noRoot && (s.books.isNotEmpty() || s.ebooks.isNotEmpty())) {
+                TabRow(selectedTabIndex = tab) {
+                    Tab(tab == 0, { onTab(0) }, text = { Text("Audiobooks (${sorted.size})") })
+                    Tab(tab == 1, { onTab(1) }, text = { Text("Books (${sortedEbooks.size})") })
+                }
+            }
             when {
                 !s.signedIn -> Centered {
-                    Text("Stream audiobooks straight from your Google Drive.", style = MaterialTheme.typography.bodyLarge)
+                    Text("Stream audiobooks and read ebooks straight from your Google Drive.", style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onSignIn) { Text("Connect Google Drive") }
                 }
-                s.rootName == null -> Centered {
-                    Text("Pick the Drive folder that holds your audiobooks.", style = MaterialTheme.typography.bodyLarge)
+                noRoot -> Centered {
+                    Text("Pick the Drive folder that holds your audiobooks and ebooks.", style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onPickFolder) { Text("Choose folder") }
                 }
-                s.books.isNotEmpty() && sorted.isEmpty() -> Centered {
-                    Text("All books are hidden.")
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
-                }
-                s.books.isEmpty() && !s.busy -> Centered {
+                s.books.isEmpty() && s.ebooks.isEmpty() && !s.busy -> Centered {
                     Text("Nothing here yet.")
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onClick = { AppModel.refreshLibrary() }) { Text("Scan ${s.rootName}") }
                 }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                tab == 0 && s.books.isEmpty() -> Centered { Text("No audiobooks in this folder.") }
+                tab == 0 && sorted.isEmpty() -> Centered {
+                    Text("All audiobooks are hidden.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
+                }
+                tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
                     items(sorted, key = { it.id }) { book ->
                         BookRow(book, s.progress[book.id]) {
                             AppModel.play(book)
                             onOpenPlayer()
                         }
+                        HorizontalDivider()
+                    }
+                }
+                s.ebooks.isEmpty() -> Centered { Text("No ebooks in this folder.\nEPUB, PDF, MOBI/AZW3, FB2, CBZ/CBR, DOCX, TXT and more are supported.") }
+                sortedEbooks.isEmpty() -> Centered {
+                    Text("All books are hidden.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
+                }
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    items(sortedEbooks, key = { it.id }) { book ->
+                        EbookRow(book, s.ebookPos[book.id], book.id in s.ebookPins) { onOpenBook(book) }
                         HorizontalDivider()
                     }
                 }
@@ -218,7 +259,13 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
 private fun ManageScreen(onBack: () -> Unit) {
     val s by AppModel.state.collectAsState()
     var query by remember { mutableStateOf("") }
-    val all = remember(s.books) { s.books.sortedBy { it.title.lowercase() } }
+    val iv by AppModel.indexVersion.collectAsState()
+    class Row2(val id: String, val title: String, val kind: String, val book: Book?, val ebook: Ebook?)
+    val all = remember(s.books, s.ebooks, iv) {
+        (s.books.map { Row2(it.id, it.title, "Audiobook", it, null) } +
+            s.ebooks.map { Row2(it.id, EbookStore.meta(it.id)?.title?.takeIf { t -> t.isNotBlank() } ?: it.fileTitle, "Book \u2022 " + it.format.uppercase(), null, it) })
+            .sortedBy { it.title.lowercase() }
+    }
     val shown = remember(all, query) {
         if (query.isBlank()) all else all.filter { it.title.contains(query.trim(), ignoreCase = true) }
     }
@@ -259,8 +306,9 @@ private fun ManageScreen(onBack: () -> Unit) {
                     val visible = book.id !in s.hidden
                     ListItem(
                         modifier = Modifier.clickable { AppModel.setHidden(listOf(book.id), visible) },
-                        leadingContent = { Cover(book, book.title, 44.dp) },
+                        leadingContent = { if (book.book != null) Cover(book.book, book.title, 44.dp) else EbookCover(book.ebook!!, 44.dp) },
                         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(book.kind, style = MaterialTheme.typography.bodySmall) },
                         trailingContent = { Checkbox(checked = visible, onCheckedChange = { AppModel.setHidden(listOf(book.id), !it) }) },
                     )
                     HorizontalDivider()
@@ -268,6 +316,60 @@ private fun ManageScreen(onBack: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun EbookCover(book: Ebook, size: Dp) {
+    val ctx = LocalContext.current
+    val version by EbookCovers.version.collectAsState()
+    val bmp by produceState<Bitmap?>(null, book.id, version) {
+        value = withContext(Dispatchers.IO) { EbookCovers.bitmap(ctx, book.id) }
+    }
+    val title = EbookStore.meta(book.id)?.title ?: book.fileTitle
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.tertiaryContainer),
+        contentAlignment = Alignment.Center,
+    ) {
+        val b = bmp
+        if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Text(title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
+    }
+}
+
+@Composable
+private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -> Unit) {
+    val downloading by AppModel.ebookDownloading.collectAsState()
+    val version by EbookCovers.version.collectAsState()
+    val meta = remember(book.id, version) { EbookStore.meta(book.id) }
+    val title = meta?.title?.takeIf { it.isNotBlank() } ?: book.fileTitle
+    val sub = when {
+        pos == null -> "Not started"
+        pos.finished -> "Finished"
+        else -> "${(pos.overall * 100).toInt()}% read"
+    }
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick),
+        leadingContent = { EbookCover(book, 56.dp) },
+        headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                Text(listOfNotNull(meta?.author, book.format.uppercase(), sub).joinToString(" \u2022 "), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (pos != null && !pos.finished) {
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(progress = { pos.overall.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        },
+        trailingContent = {
+            IconButton(onClick = { AppModel.toggleEbookPin(book) }) {
+                when {
+                    book.id in downloading -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                    pinned -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
+                    else -> Icon(Icons.Filled.Download, "Save offline")
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -351,6 +453,14 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                         Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
+                }
+                var bg by remember { mutableStateOf(EbookStore.indexInBackground) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Read ebook titles and covers")
+                        Text("Downloads each ebook once, on Wi-Fi only, to pull out its cover", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = bg, onCheckedChange = { bg = it; EbookStore.indexInBackground = it })
                 }
             }
         },

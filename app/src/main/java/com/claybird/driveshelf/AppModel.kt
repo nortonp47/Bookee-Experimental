@@ -28,6 +28,9 @@ data class UiState(
     val progress: Map<String, Progress> = emptyMap(),
     val bookmarks: List<Bookmark> = emptyList(),
     val hidden: Set<String> = emptySet(),
+    val ebooks: List<Ebook> = emptyList(),
+    val ebookPos: Map<String, EbookPos> = emptyMap(),
+    val ebookPins: Set<String> = emptySet(),
 )
 
 data class PlayerUi(
@@ -50,6 +53,10 @@ object AppModel {
     /** Bumps whenever the indexer learns a new duration or chapter list, so the UI recomputes. */
     val indexVersion = MutableStateFlow(0)
     private var indexJob: Job? = null
+    private var ebookIndexJob: Job? = null
+
+    /** Ebooks currently downloading for offline use. */
+    val ebookDownloading = MutableStateFlow<Set<String>>(emptySet())
 
     var controller: MediaController? = null
         private set
@@ -65,6 +72,7 @@ object AppModel {
         started = true
         appCtx = ctx.applicationContext
         Store.init(appCtx)
+        EbookStore.init(appCtx)
         DriveApi.init(appCtx)
         val books = Store.library()
         state.value = UiState(
@@ -73,6 +81,9 @@ object AppModel {
             progress = Store.progress(),
             bookmarks = activeBookmarks(),
             hidden = Store.hiddenIds(),
+            ebooks = EbookStore.library(),
+            ebookPos = EbookStore.positions(),
+            ebookPins = EbookStore.pinned(),
         )
         scope.launch(Dispatchers.IO) { Offline.refresh(appCtx, books) }
 
@@ -147,6 +158,8 @@ object AppModel {
         state.value = state.value.copy(signedIn = true, message = null)
         scope.launch {
             Sync.run()
+            EbookSync.run()
+            refreshEbookState()
             state.value = state.value.copy(progress = Store.progress(), bookmarks = activeBookmarks(), hidden = Store.hiddenIds())
             if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary() else startIndexing()
         }
@@ -182,10 +195,14 @@ object AppModel {
             try {
                 val books = Library.scan(id, name)
                 Store.saveLibrary(books)
+                val ebooks = Library.lastEbooks
+                EbookStore.saveLibrary(ebooks)
                 state.value = state.value.copy(
                     books = books,
-                    message = if (books.isEmpty()) "No audio files found in that folder." else null,
+                    ebooks = ebooks,
+                    message = if (books.isEmpty() && ebooks.isEmpty()) "No audiobooks or ebooks found in that folder." else null,
                 )
+                startEbookIndexing()
                 withKotlinIo { Offline.refresh(appCtx, books) }
                 startIndexing()
             } catch (e: Exception) {
@@ -346,6 +363,51 @@ object AppModel {
         scope.launch(Dispatchers.IO) { Sync.run() }
     }
 
+    // ---- ebooks ----
+
+    fun refreshEbookState() {
+        state.value = state.value.copy(ebookPos = EbookStore.positions(), ebookPins = EbookStore.pinned())
+    }
+
+    fun syncEbooks() {
+        scope.launch(Dispatchers.IO) { EbookSync.run() }
+    }
+
+    /** Reads titles and covers out of the ebook files, newest reads first. Safe to call repeatedly. */
+    fun startEbookIndexing() {
+        if (ebookIndexJob?.isActive == true) return
+        val pos = EbookStore.positions()
+        val hiddenNow = state.value.hidden
+        val list = state.value.ebooks.filter { it.id !in hiddenNow }.sortedByDescending { pos[it.id]?.updatedAt ?: 0L }
+        if (list.isEmpty()) return
+        ebookIndexJob = scope.launch(Dispatchers.IO) {
+            EbookIndexer.run(appCtx, list) { EbookCovers.version.value = EbookCovers.version.value + 1; indexVersion.value = indexVersion.value + 1 }
+        }
+    }
+
+    fun toggleEbookPin(b: Ebook) {
+        if (b.id in EbookStore.pinned()) {
+            EbookFiles.unpin(appCtx, b)
+            refreshEbookState()
+            return
+        }
+        ebookDownloading.value = ebookDownloading.value + b.id
+        refreshEbookStatePins(b.id)
+        scope.launch(Dispatchers.IO) {
+            try {
+                EbookFiles.pin(appCtx, b)
+            } catch (e: Exception) {
+                EbookStore.setPinned(b.id, false)
+                setMessage("Could not download ${b.fileTitle}: ${e.message}")
+            } finally {
+                ebookDownloading.value = ebookDownloading.value - b.id
+                scope.launch { refreshEbookState() }
+            }
+        }
+    }
+
+    private fun refreshEbookStatePins(@Suppress("UNUSED_PARAMETER") id: String) = refreshEbookState()
+
     // ---- hidden books ----
 
     /** Hide or show many books at once. Syncs through this Google account's own Drive app data. */
@@ -354,7 +416,7 @@ object AppModel {
         Store.setHidden(ids, hidden)
         state.value = state.value.copy(hidden = Store.hiddenIds())
         scope.launch(Dispatchers.IO) { Sync.run() }
-        if (!hidden) startIndexing()
+        if (!hidden) { startIndexing(); startEbookIndexing() }
     }
 
     // ---- offline ----

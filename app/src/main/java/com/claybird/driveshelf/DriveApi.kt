@@ -156,4 +156,73 @@ object DriveApi {
             if (id == null) progressFileId = JSONObject(text).optString("id").ifEmpty { null }
         }
     }
+
+    // ---- generic small JSON files in appDataFolder (ebook state lives in its own file) ----
+
+    private val appFileIds = HashMap<String, String>()
+
+    private fun findAppFileId(name: String): String? {
+        synchronized(appFileIds) { appFileIds[name]?.let { return it } }
+        val b = "$BASE/files".toHttpUrl().newBuilder()
+            .addQueryParameter("spaces", "appDataFolder")
+            .addQueryParameter("q", "name='$name'")
+            .addQueryParameter("fields", "files(id)")
+        val arr = getJson(b.build().toString()).optJSONArray("files")
+        val id = if (arr != null && arr.length() > 0) arr.getJSONObject(0).getString("id") else null
+        if (id != null) synchronized(appFileIds) { appFileIds[name] = id }
+        return id
+    }
+
+    fun readAppJson(name: String): JSONObject? {
+        val id = findAppFileId(name) ?: return null
+        client.newCall(Request.Builder().url("$BASE/files/$id?alt=media").build()).execute().use { r ->
+            if (r.code == 404) { synchronized(appFileIds) { appFileIds.remove(name) }; return null }
+            if (!r.isSuccessful) throw IOException("Drive ${r.code}")
+            return JSONObject(r.body?.string().orEmpty())
+        }
+    }
+
+    fun writeAppJson(name: String, json: String) {
+        val jsonType = "application/json".toMediaType()
+        val id = findAppFileId(name)
+        val req = if (id != null) {
+            Request.Builder().url("$UPLOAD/files/$id?uploadType=media").patch(json.toRequestBody(jsonType)).build()
+        } else {
+            val meta = JSONObject().put("name", name).put("parents", JSONArray().put("appDataFolder")).toString()
+            val body = MultipartBody.Builder().setType("multipart/related".toMediaType())
+                .addPart(meta.toRequestBody(jsonType))
+                .addPart(json.toRequestBody(jsonType))
+                .build()
+            Request.Builder().url("$UPLOAD/files?uploadType=multipart&fields=id").post(body).build()
+        }
+        client.newCall(req).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw IOException("Drive ${r.code}: ${text.take(200)}")
+            if (id == null) JSONObject(text).optString("id").ifEmpty { null }?.let { synchronized(appFileIds) { appFileIds[name] = it } }
+        }
+    }
+
+    /** Whole-file download for ebooks (they need random access, unlike streamed audio). */
+    fun download(fileId: String, dest: java.io.File, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
+        val tmp = java.io.File(dest.parentFile, dest.name + ".part")
+        client.newCall(Request.Builder().url(mediaUrl(fileId)).build()).execute().use { r ->
+            if (!r.isSuccessful) throw IOException("Drive ${r.code}")
+            val body = r.body ?: throw IOException("Empty response")
+            val total = body.contentLength()
+            body.byteStream().use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        done += n
+                        onProgress(done, total)
+                    }
+                }
+            }
+        }
+        if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+    }
 }
