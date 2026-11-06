@@ -809,7 +809,8 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
     }
 
     Scaffold(
-        topBar = {
+            TopAppBar(
+                title = {},
             TopAppBar(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
