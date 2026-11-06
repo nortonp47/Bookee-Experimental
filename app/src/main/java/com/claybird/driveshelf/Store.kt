@@ -69,6 +69,9 @@ data class BookStats(val fraction: Float, val remainingMs: Long?, val exact: Boo
 data class Chapter(val startMs: Long, val title: String)
 
 /** Candidate covers found online for a book that has none in Drive. [index] is the one in use. */
+/** A cover the user picked. kind: url, drive (a Drive file id), local (a photo from the phone) or none. */
+data class CoverChoice(val kind: String, val value: String)
+
 data class OnlineCover(val urls: List<String>, val index: Int, val checkedAt: Long)
 
 /** Everything persisted on the phone is small JSON in SharedPreferences. No audio is stored here. */
@@ -127,6 +130,24 @@ object Store {
         oc.urls.forEach { arr.put(it) }
         root.put(bookId, JSONObject().put("u", arr).put("i", oc.index).put("t", oc.checkedAt))
         sp.edit().putString("online_covers_map", root.toString()).apply()
+    }
+
+    // ---- cover chosen by the user (beats every automatic source) ----
+
+    @Synchronized
+    fun coverOverride(bookId: String): CoverChoice? {
+        val raw = sp.getString("cover_override", null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw).optJSONObject(bookId) ?: return null
+            CoverChoice(o.getString("k"), o.optString("v"))
+        }.getOrNull()
+    }
+
+    @Synchronized
+    fun setCoverOverride(bookId: String, c: CoverChoice?) {
+        val root = runCatching { JSONObject(sp.getString("cover_override", null) ?: "{}") }.getOrDefault(JSONObject())
+        if (c == null) root.remove(bookId) else root.put(bookId, JSONObject().put("k", c.kind).put("v", c.value))
+        sp.edit().putString("cover_override", root.toString()).apply()
     }
 
     // ---- per-book speed ----

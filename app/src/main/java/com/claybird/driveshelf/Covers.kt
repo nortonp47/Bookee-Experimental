@@ -37,7 +37,14 @@ object Covers {
 
     fun file(ctx: Context, key: String): File = File(dir(ctx), "$key.jpg")
 
-    private fun urlKey(url: String) = "web_" + url.substringAfterLast('/').substringBeforeLast('.')
+    private fun urlKey(url: String) =
+        "web_" + java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
+
+    private fun localFile(ctx: Context, bookId: String): File =
+        File(File(ctx.applicationContext.filesDir, "covers_local").also { it.mkdirs() }, "$bookId.jpg")
+
+    /** A photo picked from the phone, kept in app storage (not the evictable cache). */
+    fun saveLocal(ctx: Context, bookId: String, bytes: ByteArray): Boolean = save(bytes, localFile(ctx, bookId)) != null
 
     private fun save(bytes: ByteArray, f: File): File? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -101,6 +108,14 @@ object Covers {
 
     /** The cover image file for a book, fetching it if needed. Null if there is none. */
     suspend fun fileFor(ctx: Context, book: Book): File? {
+        Store.coverOverride(book.id)?.let { o ->
+            return when (o.kind) {
+                "url" -> ensureWeb(ctx, o.value)
+                "drive" -> ensureDrive(ctx, o.value)
+                "local" -> localFile(ctx, book.id).takeIf { it.exists() }
+                else -> null
+            }
+        }
         book.coverId?.let { return ensureDrive(ctx, it) }
         if (!Store.onlineCovers) return null
         var oc = Store.onlineCover(book.id)
@@ -131,6 +146,78 @@ object Covers {
         val oc = Store.onlineCover(book.id) ?: return
         if (oc.urls.size < 2) return
         Store.setOnlineCover(book.id, oc.copy(index = (oc.index + 1) % oc.urls.size))
+        bump()
+    }
+
+    // ---- the artwork picker ----
+
+    class Candidate(val kind: String, val value: String, val label: String)
+
+    /** Images sitting in the book's own Drive folder. Empty for single loose files. */
+    private suspend fun folderImages(book: Book): List<Candidate> = withContext(Dispatchers.IO) {
+        runCatching {
+            DriveApi.listChildren(book.id)
+                .filter { !it.isFolder && it.mimeType.startsWith("image/") }
+                .sortedBy { it.name.lowercase() }
+                .map { Candidate("drive", it.id, "In folder: ${it.name}") }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Apple's audiobook catalog. Same publisher artwork you see on Audible and Apple Books, square and high resolution. */
+    private suspend fun itunes(q: String): List<Candidate> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://itunes.apple.com/search".toHttpUrl().newBuilder()
+                .addQueryParameter("term", q).addQueryParameter("media", "audiobook")
+                .addQueryParameter("entity", "audiobook").addQueryParameter("limit", "15").build()
+            DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching emptyList<Candidate>()
+                val arr = JSONObject(r.body?.string().orEmpty()).optJSONArray("results") ?: return@runCatching emptyList<Candidate>()
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.getJSONObject(i)
+                    val art = o.optString("artworkUrl100").ifEmpty { null } ?: return@mapNotNull null
+                    Candidate("url", art.replace("100x100bb", "800x800bb"), (o.optString("collectionName") + " \u2014 " + o.optString("artistName")).take(80))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun abc(q: String): List<Candidate> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = SEARCH.toHttpUrl().newBuilder().addQueryParameter("q", q).build()
+            DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching emptyList<Candidate>()
+                val arr = JSONObject(r.body?.string().orEmpty()).optJSONArray("results") ?: return@runCatching emptyList<Candidate>()
+                (0 until minOf(arr.length(), 12)).mapNotNull { i ->
+                    val o = arr.getJSONObject(i)
+                    val jpeg = o.optJSONObject("images")?.optJSONObject("jpeg")
+                    val u = jpeg?.optString("640")?.ifEmpty { null } ?: jpeg?.optString("320")?.ifEmpty { null } ?: o.optString("url").ifEmpty { null }
+                    u?.let { Candidate("url", it, o.optString("title").ifEmpty { "audiobookcovers.com" }.take(80)) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun defaultQuery(book: Book) = cleanTitle(book.title)
+
+    /** Everything worth offering: the folder's own images first, then Apple's catalog, then audiobookcovers.com. */
+    suspend fun candidates(book: Book, query: String): List<Candidate> = kotlinx.coroutines.coroutineScope {
+        val q = query.trim()
+        val folder = kotlinx.coroutines.async { folderImages(book) }
+        val apple = kotlinx.coroutines.async { if (q.isEmpty()) emptyList() else itunes(q) }
+        val other = kotlinx.coroutines.async { if (q.isEmpty() || !Store.onlineCovers) emptyList() else abc(q) }
+        val seen = HashSet<String>()
+        (folder.await() + apple.await() + other.await()).filter { seen.add(it.value) }
+    }
+
+    suspend fun previewBitmap(ctx: Context, c: Candidate): Bitmap? {
+        val f = when (c.kind) { "drive" -> ensureDrive(ctx, c.value); else -> ensureWeb(ctx, c.value) } ?: return null
+        return withContext(Dispatchers.IO) {
+            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 2 })
+        }
+    }
+
+    fun choose(book: Book, c: CoverChoice?) {
+        Store.setCoverOverride(book.id, c)
         bump()
     }
 }

@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,6 +57,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -74,6 +78,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +94,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -159,6 +167,8 @@ private fun LibraryScreen(
         )
     }
 
+    var pickFor by remember { mutableStateOf<Book?>(null) }
+    pickFor?.let { b -> CoverPicker(b) { pickFor = null } }
     if (settings) SettingsDialog(onDismiss = { settings = false })
 
     Scaffold(
@@ -231,7 +241,7 @@ private fun LibraryScreen(
                 }
                 tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
                     items(sorted, key = { it.id }) { book ->
-                        BookRow(book, s.progress[book.id]) {
+                        BookRow(book, s.progress[book.id], onLongClick = { pickFor = book }) {
                             AppModel.play(book)
                             onOpenPlayer()
                         }
@@ -319,6 +329,73 @@ private fun ManageScreen(onBack: () -> Unit) {
 }
 
 @Composable
+private fun CoverThumb(c: Covers.Candidate, onPick: () -> Unit) {
+    val ctx = LocalContext.current
+    val bmp by produceState<Bitmap?>(null, c.value) { value = Covers.previewBitmap(ctx, c) }
+    Column(Modifier.clickable(onClick = onPick), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
+        ) {
+            val b = bmp
+            if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            else CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        }
+        Text(c.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Pick artwork for one book: images in its Drive folder, Apple's audiobook catalog, audiobookcovers.com, or a photo from the phone. */
+@Composable
+private fun CoverPicker(book: Book, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf(Covers.defaultQuery(book)) }
+    var results by remember { mutableStateOf<List<Covers.Candidate>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var nonce by remember { mutableIntStateOf(0) }
+    LaunchedEffect(nonce) {
+        loading = true
+        results = Covers.candidates(book, query)
+        loading = false
+    }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null && Covers.saveLocal(ctx, book.id, bytes)) {
+                withContext(Dispatchers.Main) { Covers.choose(book, CoverChoice("local", book.id)); onDismiss() }
+            }
+        }
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().height(620.dp).padding(horizontal = 16.dp)) {
+            Text("Artwork for ${book.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    query, { query = it }, singleLine = true, label = { Text("Search title or series") }, modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { nonce++ }),
+                )
+                Button(onClick = { nonce++ }, modifier = Modifier.padding(start = 8.dp)) { Text("Search") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                OutlinedButton(onClick = { gallery.launch("image/*") }) { Text("From phone") }
+                OutlinedButton(onClick = { Covers.choose(book, CoverChoice("none", "")); onDismiss() }) { Text("No artwork") }
+                OutlinedButton(onClick = { Covers.choose(book, null); onDismiss() }) { Text("Automatic") }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (results.isEmpty()) Text("Nothing found. Try fewer words, or just the series name.", Modifier.padding(8.dp))
+            LazyVerticalGrid(GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                gridItems(results, key = { it.kind + it.value }) { c ->
+                    CoverThumb(c) { Covers.choose(book, CoverChoice(c.kind, c.value)); onDismiss() }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun EbookCover(book: Ebook, size: Dp) {
     val ctx = LocalContext.current
     val version by EbookCovers.version.collectAsState()
@@ -382,7 +459,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
+private fun BookRow(book: Book, prog: Progress?, onLongClick: () -> Unit, onClick: () -> Unit) {
     val downloads by Offline.progress.collectAsState()
     val offline by Offline.done.collectAsState()
 
@@ -398,7 +475,7 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
         leadingContent = { Cover(book, book.title, 56.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -557,12 +634,10 @@ private fun PlayerScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val coverVersion by Covers.version.collectAsState()
-            val alternatives = remember(book?.id, coverVersion) { book?.let { Covers.alternatives(it) } ?: 0 }
-            Cover(book, p.bookTitle, 200.dp, onLongPress = if (alternatives > 1) ({ book?.let { Covers.next(it) } }) else null)
-            if (alternatives > 1) {
-                Text("Hold the cover to try another", style = MaterialTheme.typography.labelSmall)
-            }
+            var picking by remember { mutableStateOf(false) }
+            Cover(book, p.bookTitle, 200.dp, onLongPress = if (book != null) ({ picking = true }) else null)
+            Text("Hold the cover to change it", style = MaterialTheme.typography.labelSmall)
+            if (picking && book != null) CoverPicker(book) { picking = false }
             Spacer(Modifier.height(20.dp))
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
