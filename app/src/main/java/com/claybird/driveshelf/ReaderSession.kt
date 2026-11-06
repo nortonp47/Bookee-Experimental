@@ -141,11 +141,13 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
                 EbookStore.setMeta(book.id, EbookMeta(p.title, p.author))
                 withContext(Dispatchers.IO) { saveCoverIfMissing(p) }
                 computeLengths(p)
-                var pos = EbookStore.positions()[book.id]
+                val pos = EbookStore.positions()[book.id]
                 val sec = (pos?.section ?: 0).coerceIn(0, p.sections.size - 1)
                 status = "ready"
                 val wv = webReady.await()
                 webView = wv
+                wv.settings.setSupportZoom(p.comic)
+                if (p.comic) wv.settings.textZoom = 100
                 loadSection(sec, JSONObject().put("frac", (pos?.frac ?: 0f).toDouble()))
                 startSyncLoop()
             } catch (e: Exception) {
@@ -210,7 +212,6 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
             domStorageEnabled = false
             allowFileAccess = false
             allowContentAccess = false
-            blockNetworkLoads = true
             useWideViewPort = true
             loadWithOverviewMode = false
             builtInZoomControls = false

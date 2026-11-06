@@ -34,6 +34,7 @@ object ReaderTheme {
         sb.append("::selection{background:rgba(80,140,255,.35)}")
         sb.append("html,body{background:${c.bg}!important;visibility:hidden}")
         if (env.comic) {
+            sb.append("html,body{touch-action:pinch-zoom}")
             sb.append("html,body{margin:0!important;padding:0!important;background:#000!important}")
             return sb.toString()
         }
@@ -68,6 +69,7 @@ object ReaderTheme {
         sb.append("pre{white-space:pre-wrap!important;word-wrap:break-word}table{max-width:100%}")
         sb.append("h1,h2,h3,h4{break-after:avoid;-webkit-column-break-after:avoid}img{break-inside:avoid;-webkit-column-break-inside:avoid}")
         sb.append("p{orphans:2;widows:2}")
+        sb.append(if (p.scrollMode) "html,body{touch-action:pan-y}" else "html,body{touch-action:none}")
         if (p.scrollMode) {
             sb.append("html{overflow-x:hidden!important}")
             sb.append("body{margin:0!important;padding:${top + 8}px ${mar}px ${bottom + 40}px ${mar}px!important;max-width:none!important;box-sizing:border-box!important}")
@@ -351,6 +353,12 @@ object ReaderJs {
     }
   }, {passive: true});
   if (S.scroll) window.addEventListener('scroll', reportSoon, {passive: true});
+  if (S.comic && window.visualViewport) {
+    window.visualViewport.addEventListener('resize', function(){
+      document.documentElement.style.touchAction = zoomed() ? 'auto' : 'pinch-zoom';
+      document.body.style.touchAction = zoomed() ? 'auto' : 'pinch-zoom';
+    });
+  }
 
   // chapter links in scroll mode
   document.addEventListener('DOMContentLoaded', function(){

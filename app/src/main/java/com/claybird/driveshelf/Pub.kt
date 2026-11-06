@@ -838,7 +838,15 @@ object MobiReader {
                         for (k in 0 until cnt) {
                             if (p + 8 > r0.size) break
                             val t = u32(r0, p); val l = u32(r0, p + 4)
-                            if (t == 121 && l >= 12) { val b = u32(r0, p + 8); if (b in 1 until nRec - 1) base = b + 1 }
+                            if (t == 121 && l >= 12) {
+                                val b = u32(r0, p + 8)
+                                for (cand in intArrayOf(b, b + 1)) {
+                                    if (cand in 1 until nRec) {
+                                        val r = rec(cand)
+                                        if (r.size > 40 && String(r, 16, 4, Charsets.ISO_8859_1) == "MOBI" && u32(r, 36) == 8) { base = cand; break }
+                                    }
+                                }
+                            }
                             p += l
                         }
                     }
