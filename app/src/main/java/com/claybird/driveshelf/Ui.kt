@@ -5,6 +5,7 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
@@ -768,7 +769,7 @@ private fun BookTile(
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
                 .pointerInput(book.id) {
-                    androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress(
+                    detectDragGesturesAfterLongPress(
                         onDragStart = { moved = 0f },
                         onDrag = { change, amount -> change.consume(); moved += amount.getDistance(); curDrag(androidx.compose.ui.geometry.Offset(amount.x, amount.y)) },
                         // Held without moving: show the quick menu. Moved: it was a drag-to-reorder.
