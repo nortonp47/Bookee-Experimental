@@ -5,6 +5,9 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.SwapVert
@@ -194,6 +197,11 @@ private fun LibraryScreen(
         }
     }
 
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    var dragId by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    var pendingSlot by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+
     fun setSort(m: String) { sortMode = m; Store.sortMode = m }
     fun startRearranging() {
         val ids = sorted.map { it.id }
@@ -203,6 +211,36 @@ private fun LibraryScreen(
         flippedId = null
         reordering = true
     }
+    /** Finger moved while holding a tile: follow it, and swap places whenever it crosses another tile. */
+    fun dragBy(book: Book, delta: androidx.compose.ui.geometry.Offset) {
+        if (sortMode != "custom") {
+            val ids = sorted.map { it.id }
+            order = ids + order.filter { it !in ids }
+            Store.bookOrder = order
+            setSort("custom")
+        }
+        flippedId = null
+        dragId = book.id
+        dragOffset += delta
+        val infos = gridState.layoutInfo.visibleItemsInfo
+        val me = infos.firstOrNull { it.key == book.id } ?: return
+        pendingSlot?.let { if (me.offset != it) return else pendingSlot = null }
+        val cx = me.offset.x + me.size.width / 2f + dragOffset.x
+        val cy = me.offset.y + me.size.height / 2f + dragOffset.y
+        val target = infos.firstOrNull {
+            it.key != book.id && cx >= it.offset.x && cx <= it.offset.x + it.size.width && cy >= it.offset.y && cy <= it.offset.y + it.size.height
+        } ?: return
+        val ids = sorted.map { it.id }.toMutableList()
+        val from = ids.indexOf(book.id)
+        val to = ids.indexOf(target.key as? String)
+        if (from < 0 || to < 0) return
+        ids.removeAt(from); ids.add(to, book.id)
+        order = ids + order.filter { it !in ids }
+        Store.bookOrder = order
+        dragOffset += androidx.compose.ui.geometry.Offset((me.offset.x - target.offset.x).toFloat(), (me.offset.y - target.offset.y).toFloat())
+        pendingSlot = target.offset
+    }
+
     fun move(book: Book, delta: Int) {
         val ids = sorted.map { it.id }.toMutableList()
         val i = ids.indexOf(book.id)
@@ -316,7 +354,7 @@ private fun LibraryScreen(
                     OutlinedButton(onClick = onManage) { Text("Choose which books show") }
                 }
                 tab == 0 && grid -> LazyVerticalGrid(
-                    GridCells.Adaptive(112.dp), Modifier.fillMaxSize(),
+                    GridCells.Adaptive(112.dp), Modifier.fillMaxSize(), state = gridState,
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (p.hasMedia) 190.dp else 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
@@ -328,7 +366,10 @@ private fun LibraryScreen(
                             first = sorted.first().id == book.id, last = sorted.last().id == book.id,
                             onFlip = { flippedId = if (flippedId == book.id) null else book.id },
                             onMove = { d -> move(book, d) },
+                            dragging = dragId == book.id, dragOffset = if (dragId == book.id) dragOffset else androidx.compose.ui.geometry.Offset.Zero,
                             onPlay = { AppModel.play(book); onOpenPlayer() },
+                            onDrag = { d -> dragBy(book, d) },
+                            onDragEnd = { dragId = null; dragOffset = androidx.compose.ui.geometry.Offset.Zero; pendingSlot = null },
                         )
                     }
                 }
@@ -691,8 +732,13 @@ private fun ReorderRow(book: Book, first: Boolean, last: Boolean, onMove: (Int) 
 @Composable
 private fun BookTile(
     book: Book, prog: Progress?, flipped: Boolean, reordering: Boolean, first: Boolean, last: Boolean,
+    dragging: Boolean, dragOffset: androidx.compose.ui.geometry.Offset,
     onFlip: () -> Unit, onMove: (Int) -> Unit, onPlay: () -> Unit,
+    onDrag: (androidx.compose.ui.geometry.Offset) -> Unit, onDragEnd: () -> Unit,
 ) {
+    val curDrag by androidx.compose.runtime.rememberUpdatedState(onDrag)
+    val curEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd)
+    var moved by remember { mutableStateOf(0f) }
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
     val bmp by produceState<Bitmap?>(null, book.id, version) { value = Covers.bitmap(ctx, book) }
@@ -711,9 +757,25 @@ private fun BookTile(
     }
     var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
-    Column {
+    Column(
+        Modifier.zIndex(if (dragging) 1f else 0f).graphicsLayer {
+            if (dragging) {
+                translationX = dragOffset.x; translationY = dragOffset.y
+                scaleX = 1.07f; scaleY = 1.07f; alpha = 0.92f
+            }
+        },
+    ) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(1f)
+                .pointerInput(book.id) {
+                    androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress(
+                        onDragStart = { moved = 0f },
+                        onDrag = { change, amount -> change.consume(); moved += amount.getDistance(); curDrag(androidx.compose.ui.geometry.Offset(amount.x, amount.y)) },
+                        // Held without moving: show the quick menu. Moved: it was a drag-to-reorder.
+                        onDragEnd = { if (moved < 12f) menu = true; curEnd() },
+                        onDragCancel = { curEnd() },
+                    )
+                }
                 .graphicsLayer { rotationY = rot; cameraDistance = 14f * density }
                 .shadow(6.dp, shape).clip(shape)
                 .background(MaterialTheme.colorScheme.secondaryContainer)
@@ -751,20 +813,22 @@ private fun BookTile(
                             Text(status, color = ink, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                             Button(
                                 onClick = onPlay,
+                                modifier = Modifier.fillMaxWidth().height(36.dp),
                                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                                contentPadding = PaddingValues(0.dp),
                             ) {
                                 Text(
-                                    if (started) "Resume" else if (prog?.finished == true) "Play again" else "Play",
-                                    color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                    if (started) "Resume" else if (prog?.finished == true) "Replay" else "Play",
+                                    color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, maxLines = 1, softWrap = false,
                                 )
                             }
                         }
+                        var backMenu by remember { mutableStateOf(false) }
                         Box(Modifier.align(Alignment.TopEnd)) {
-                            IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp), tint = ink) }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            IconButton(onClick = { backMenu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp), tint = ink) }
+                            DropdownMenu(expanded = backMenu, onDismissRequest = { backMenu = false }) {
                                 DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
                                 DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
                                 DropdownMenuItem(
@@ -775,6 +839,17 @@ private fun BookTile(
                         }
                     }
                 }
+            }
+        }
+        // Hold a tile without dragging: quick actions.
+        Box {
+            DropdownMenu(expanded = menu && !flipped, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
+                DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
+                DropdownMenuItem(
+                    text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
+                    onClick = { menu = false; AppModel.togglePin(book) },
+                )
             }
         }
     }
