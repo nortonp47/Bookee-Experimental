@@ -811,25 +811,28 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Now playing") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         },
     ) { pad ->
         Column(
-            Modifier.padding(pad).padding(horizontal = 18.dp).fillMaxSize().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.Center,
+            Modifier.padding(pad).padding(horizontal = 18.dp).fillMaxSize(),
+            verticalArrangement = Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier.fillMaxWidth().aspectRatio(1f).shadow(18.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                val b = art
-                if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else Text(p.bookTitle.take(1).uppercase(), style = MaterialTheme.typography.displayLarge)
+            // The cover takes whatever height is left after the controls, as large as it can be while staying square.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                val side = minOf(maxWidth, maxHeight)
+                Box(
+                    Modifier.size(side).shadow(18.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val b = art
+                    if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Text(p.bookTitle.take(1).uppercase(), style = MaterialTheme.typography.displayLarge)
+                }
             }
             Spacer(Modifier.height(20.dp))
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
@@ -904,7 +907,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
                 IconButton(onClick = { AppModel.addBookmark() }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark", Modifier.size(28.dp)) }
                 IconButton(onClick = { sheet = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Bookmarks, "Bookmarks and parts", Modifier.size(28.dp)) }
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
