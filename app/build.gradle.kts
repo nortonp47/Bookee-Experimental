@@ -12,8 +12,8 @@ android {
         applicationId = "com.claybird.driveshelf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.1"
+        versionCode = 7
+        versionName = "0.5.2"
     }
 
     // Fixed keystore so the SHA-1 registered in Google Cloud matches every build (local or CI).

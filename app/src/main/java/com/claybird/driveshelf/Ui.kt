@@ -345,6 +345,8 @@ private fun CoverThumb(c: Covers.Candidate, onPick: () -> Unit) {
     }
 }
 
+private class PendingArt(val cand: Covers.Candidate?, val bytes: ByteArray?)
+
 /** Pick artwork for one book: images in its Drive folder, Apple's audiobook catalog, audiobookcovers.com, or a photo from the phone. */
 @Composable
 private fun CoverPicker(book: Book, onDismiss: () -> Unit) {
@@ -354,19 +356,77 @@ private fun CoverPicker(book: Book, onDismiss: () -> Unit) {
     var results by remember { mutableStateOf<List<Covers.Candidate>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var nonce by remember { mutableIntStateOf(0) }
+    var pending by remember { mutableStateOf<PendingArt?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var keepUrl by remember { mutableStateOf<String?>(null) }
+    val latest by androidx.compose.runtime.rememberUpdatedState(results)
+    val keep by androidx.compose.runtime.rememberUpdatedState(keepUrl)
     LaunchedEffect(nonce) {
         loading = true
         results = Covers.candidates(book, query)
         loading = false
     }
+    // Preview images are temporary: remove them all when the picker closes, except one you kept for this phone.
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { latest.forEach { if (it.value != keep) Covers.forget(ctx, it) } }
+    }
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch(Dispatchers.IO) {
             val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes != null && Covers.saveLocal(ctx, book.id, bytes)) {
-                withContext(Dispatchers.Main) { Covers.choose(book, CoverChoice("local", book.id)); onDismiss() }
+            if (bytes != null) withContext(Dispatchers.Main) { pending = PendingArt(null, bytes) }
+        }
+    }
+
+    fun saveForEveryone(art: PendingArt) {
+        scope.launch {
+            saving = true; error = null
+            try {
+                val bytes = art.bytes ?: art.cand?.let { Covers.fetchBytes(it) } ?: throw java.io.IOException("Couldn't download that image.")
+                val ok = kotlin.coroutines.suspendCoroutine<Boolean> { cont ->
+                    val ask = AppModel.requestWriteAccess
+                    if (ask == null) cont.resumeWith(Result.success(false)) else ask { cont.resumeWith(Result.success(it)) }
+                }
+                if (!ok) throw java.io.IOException("Google access for saving wasn't approved.")
+                val mime = PubUtil.sniffImage(bytes) ?: "image/jpeg"
+                val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
+                val loose = book.files.size == 1 && book.files[0].id == book.id
+                val parent = if (loose) (Store.rootId ?: throw java.io.IOException("No library folder chosen.")) else book.id
+                val name = if (loose) "${book.title}.$ext" else "cover.$ext"
+                val id = withContext(Dispatchers.IO) { DriveApi.uploadFile(parent, name, bytes, mime) }
+                AppModel.setBookCover(book, id)
+                pending = null
+                onDismiss()
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't save the artwork."
+            } finally {
+                saving = false
             }
         }
     }
+
+    pending?.let { art ->
+        AlertDialog(
+            onDismissRequest = { if (!saving) pending = null },
+            title = { Text("Use this artwork?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Save for everyone puts it in this book's Drive folder as a cover image, so every app reading the folder shows it. It isn't kept on this phone beyond the small cover thumbnail the app caches for every book.")
+                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = {
+                        if (art.bytes != null) {
+                            if (Covers.saveLocal(ctx, book.id, art.bytes)) Covers.choose(book, CoverChoice("local", book.id))
+                        } else art.cand?.let { c -> keepUrl = c.value; Covers.choose(book, CoverChoice(c.kind, c.value)) }
+                        pending = null; onDismiss()
+                    }, enabled = !saving) { Text("Just this phone") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { saveForEveryone(art) }, enabled = !saving) { Text("Save for everyone") } },
+            dismissButton = { TextButton(onClick = { pending = null; error = null }, enabled = !saving) { Text("Cancel") } },
+        )
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().height(620.dp).padding(horizontal = 16.dp)) {
             Text("Artwork for ${book.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -388,7 +448,10 @@ private fun CoverPicker(book: Book, onDismiss: () -> Unit) {
             else if (results.isEmpty()) Text("Nothing found. Try fewer words, or just the series name.", Modifier.padding(8.dp))
             LazyVerticalGrid(GridCells.Fixed(3), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 gridItems(results, key = { it.kind + it.value }) { c ->
-                    CoverThumb(c) { Covers.choose(book, CoverChoice(c.kind, c.value)); onDismiss() }
+                    CoverThumb(c) {
+                        if (c.kind == "drive") { Covers.choose(book, CoverChoice(c.kind, c.value)); onDismiss() }
+                        else pending = PendingArt(c, null)
+                    }
                 }
             }
         }

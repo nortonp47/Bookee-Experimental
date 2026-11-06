@@ -10,12 +10,17 @@ object Library {
     private fun isAudio(i: DriveItem) =
         !i.isFolder && (i.mimeType.startsWith("audio/") || i.name.substringAfterLast('.', "").lowercase() in EXT)
 
-    /** Prefer cover/folder/front, otherwise the first image by name. */
+    /** Prefer files named cover/folder/front/album (newest first, so a re-saved cover wins); otherwise the first image by name. */
     private fun pickCover(images: List<DriveItem>): String? {
         if (images.isEmpty()) return null
         val pref = listOf("cover", "folder", "front", "album")
-        return pref.firstNotNullOfOrNull { p -> images.firstOrNull { it.name.lowercase().contains(p) } }?.id
-            ?: images.minByOrNull { it.name.lowercase() }?.id
+        fun rank(i: DriveItem) = pref.indexOfFirst { i.name.lowercase().contains(it) }.let { if (it < 0) 99 else it }
+        val named = images.filter { rank(it) < 99 }
+        if (named.isNotEmpty()) {
+            val best = named.minOf { rank(it) }
+            return named.filter { rank(it) == best }.maxWithOrNull(compareBy<DriveItem> { it.modified }.thenBy { it.name })?.id
+        }
+        return images.minByOrNull { it.name.lowercase() }?.id
     }
 
     /** "Chapter 2" sorts before "Chapter 10". */

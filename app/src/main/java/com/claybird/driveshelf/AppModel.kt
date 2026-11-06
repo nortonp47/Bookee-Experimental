@@ -363,6 +363,19 @@ object AppModel {
         scope.launch(Dispatchers.IO) { Sync.run() }
     }
 
+    /** Set by MainActivity: asks Google for permission to save artwork into Drive folders, then reports back. */
+    var requestWriteAccess: ((onResult: (Boolean) -> Unit) -> Unit)? = null
+
+    /** After a cover was uploaded into the book's folder, show it right away without a rescan. */
+    fun setBookCover(book: Book, fileId: String) {
+        val updated = state.value.books.map { if (it.id == book.id) it.copy(coverId = fileId) else it }
+        Store.saveLibrary(updated)
+        Store.setCoverOverride(book.id, null)
+        Covers.removeLocal(appCtx, book.id)
+        state.value = state.value.copy(books = updated)
+        Covers.bump()
+    }
+
     // ---- ebooks ----
 
     fun refreshEbookState() {

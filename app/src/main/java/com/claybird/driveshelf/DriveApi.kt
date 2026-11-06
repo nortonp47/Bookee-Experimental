@@ -14,7 +14,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-data class DriveItem(val id: String, val name: String, val mimeType: String, val size: Long) {
+data class DriveItem(val id: String, val name: String, val mimeType: String, val size: Long, val modified: String = "") {
     val isFolder get() = mimeType == "application/vnd.google-apps.folder"
 }
 
@@ -22,6 +22,9 @@ private class AuthInterceptor(private val ctx: Context) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val req = chain.request()
         if (!req.url.host.endsWith("googleapis.com")) return chain.proceed(req)
+        if (req.header("X-Bookee-Write") != null) {
+            return chain.proceed(req.newBuilder().removeHeader("X-Bookee-Write").header("Authorization", "Bearer " + Auth.writeToken(ctx)).build())
+        }
         var resp = chain.proceed(req.newBuilder().header("Authorization", "Bearer " + Auth.token(ctx)).build())
         if (resp.code == 401) {
             resp.close()
@@ -69,7 +72,7 @@ object DriveApi {
         do {
             val b = "$BASE/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
-                .addQueryParameter("fields", "nextPageToken,files(id,name,mimeType,size)")
+                .addQueryParameter("fields", "nextPageToken,files(id,name,mimeType,size,modifiedTime)")
                 .addQueryParameter("pageSize", "1000")
                 .addQueryParameter("supportsAllDrives", "true")
                 .addQueryParameter("includeItemsFromAllDrives", "true")
@@ -78,7 +81,7 @@ object DriveApi {
             val arr = j.optJSONArray("files") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out += DriveItem(o.getString("id"), o.getString("name"), o.getString("mimeType"), o.optString("size", "0").toLongOrNull() ?: 0L)
+                out += DriveItem(o.getString("id"), o.getString("name"), o.getString("mimeType"), o.optString("size", "0").toLongOrNull() ?: 0L, o.optString("modifiedTime"))
             }
             page = j.optString("nextPageToken").ifEmpty { null }
         } while (page != null)
@@ -224,5 +227,25 @@ object DriveApi {
             }
         }
         if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+    }
+
+    /** Creates a new file in a Drive folder (never overwrites or deletes anything). Returns the new file id. */
+    fun uploadFile(parentId: String, name: String, bytes: ByteArray, mime: String): String {
+        val meta = JSONObject().put("name", name).put("parents", JSONArray().put(parentId)).toString()
+        val body = MultipartBody.Builder().setType("multipart/related".toMediaType())
+            .addPart(meta.toRequestBody("application/json".toMediaType()))
+            .addPart(bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        val req = Request.Builder()
+            .url("$UPLOAD/files?uploadType=multipart&fields=id&supportsAllDrives=true")
+            .header("X-Bookee-Write", "1")
+            .post(body)
+            .build()
+        client.newCall(req).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (r.code == 403 || r.code == 404) throw IOException("You don't have edit access to that folder.")
+            if (!r.isSuccessful) throw IOException("Drive ${r.code}: ${text.take(160)}")
+            return JSONObject(text).getString("id")
+        }
     }
 }

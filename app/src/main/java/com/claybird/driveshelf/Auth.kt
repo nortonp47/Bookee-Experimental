@@ -13,6 +13,36 @@ import java.util.concurrent.TimeUnit
 object Auth {
     private const val READONLY = "https://www.googleapis.com/auth/drive.readonly"
     private const val APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+    private const val WRITE = "https://www.googleapis.com/auth/drive"
+    private var writeCached: String? = null
+    private var writeCachedAt = 0L
+
+    /** Asked for only when you choose to save artwork to a Drive folder. Normal reading never needs it. */
+    fun writeRequest(): AuthorizationRequest = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(WRITE)))
+        .build()
+
+    @Synchronized
+    fun acceptWrite(r: AuthorizationResult) {
+        writeCached = r.accessToken
+        writeCachedAt = System.currentTimeMillis()
+    }
+
+    @Synchronized
+    fun writeToken(ctx: Context): String {
+        val now = System.currentTimeMillis()
+        writeCached?.let { if (now - writeCachedAt < 45 * 60_000L) return it }
+        val r = try {
+            Tasks.await(Identity.getAuthorizationClient(ctx).authorize(writeRequest()), 30, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            throw IOException("Google authorization failed: ${e.message}", e)
+        }
+        if (r.hasResolution()) throw IOException("Saving to Drive hasn't been approved yet.")
+        val t = r.accessToken ?: throw IOException("No access token returned")
+        writeCached = t
+        writeCachedAt = now
+        return t
+    }
 
     private var cached: String? = null
     private var cachedAt = 0L

@@ -28,11 +28,39 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var writeCallback: ((Boolean) -> Unit)? = null
+
+    private val writeLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        val ok = try {
+            Auth.acceptWrite(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(res.data))
+            true
+        } catch (e: Exception) {
+            false
+        }
+        writeCallback?.invoke(ok)
+        writeCallback = null
+    }
+
+    private fun requestWrite(cb: (Boolean) -> Unit) {
+        Identity.getAuthorizationClient(this).authorize(Auth.writeRequest())
+            .addOnSuccessListener { r ->
+                if (r.hasResolution()) {
+                    writeCallback = cb
+                    writeLauncher.launch(IntentSenderRequest.Builder(r.pendingIntent!!.intentSender).build())
+                } else {
+                    Auth.acceptWrite(r)
+                    cb(true)
+                }
+            }
+            .addOnFailureListener { cb(false) }
+    }
+
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppModel.init(this)
+        AppModel.requestWriteAccess = ::requestWrite
         AppModel.trySilentSignIn()
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
 

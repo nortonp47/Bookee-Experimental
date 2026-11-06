@@ -221,4 +221,23 @@ object Covers {
         Store.setCoverOverride(book.id, c)
         bump()
     }
+
+    /** Downloads a candidate straight into memory. Nothing is written to the phone. */
+    suspend fun fetchBytes(c: Candidate): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = if (c.kind == "drive") DriveApi.mediaUrl(c.value) else c.value
+            DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                if (!r.isSuccessful) null else r.body?.bytes()?.takeIf { it.size in 1..(12 * 1024 * 1024) }
+            }
+        }.getOrNull()
+    }
+
+    /** Removes the temporary preview file for a candidate. */
+    fun forget(ctx: Context, c: Candidate) {
+        if (c.kind == "url") runCatching { file(ctx, urlKey(c.value)).delete() }
+    }
+
+    fun removeLocal(ctx: Context, bookId: String) {
+        runCatching { localFile(ctx, bookId).delete() }
+    }
 }
