@@ -21,6 +21,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -217,8 +218,76 @@ private fun LibraryScreen(
                 },
             )
         },
-        bottomBar = {
-            if (p.hasMedia) {
+    ) { pad ->
+      Box(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
+            if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            s.message?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
+
+            val noRoot = s.rootName == null
+            if (s.signedIn && !noRoot && (s.books.isNotEmpty() || s.ebooks.isNotEmpty())) {
+                TabRow(selectedTabIndex = tab) {
+                    Tab(tab == 0, { onTab(0) }, text = { Text("Audiobooks (${sorted.size})") })
+                    Tab(tab == 1, { onTab(1) }, text = { Text("Books (${sortedEbooks.size})") })
+                }
+            }
+            when {
+                !s.signedIn -> Centered {
+                    Text("Stream audiobooks and read ebooks straight from your Google Drive.", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onSignIn) { Text("Connect Google Drive") }
+                }
+                noRoot -> Centered {
+                    Text("Pick the Drive folder that holds your audiobooks and ebooks.", style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onPickFolder) { Text("Choose folder") }
+                }
+                s.books.isEmpty() && s.ebooks.isEmpty() && !s.busy -> Centered {
+                    Text("Nothing here yet.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = { AppModel.refreshLibrary() }) { Text("Scan ${s.rootName}") }
+                }
+                tab == 0 && s.books.isEmpty() -> Centered { Text("No audiobooks in this folder.") }
+                tab == 0 && sorted.isEmpty() -> Centered {
+                    Text("All audiobooks are hidden.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
+                }
+                tab == 0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
+                    items(sorted, key = { it.id }) { book ->
+                        BookRow(book, s.progress[book.id]) {
+                            AppModel.play(book)
+                            onOpenPlayer()
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                s.ebooks.isEmpty() -> Centered { Text("No ebooks in this folder.\nEPUB, PDF, MOBI/AZW3, FB2, CBZ/CBR, DOCX, TXT and more are supported.") }
+                sortedEbooks.isEmpty() -> Centered {
+                    Text("All books are hidden.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
+                }
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
+                    items(sortedEbooks, key = { it.id }) { book ->
+                        EbookRow(book, s.ebookPos[book.id], book.id in s.ebookPins) { onOpenBook(book) }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+        if (p.hasMedia) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                // Frosted wash: the list fades out behind the controls instead of ending in a hard edge.
+                Box(
+                    Modifier.matchParentSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.45f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
+                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
+                        ),
+                    ),
+                )
                 Surface(color = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
                         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -256,64 +325,8 @@ private fun LibraryScreen(
                     }
                 }
             }
-        },
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize()) {
-            if (s.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            s.message?.let { Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) }
-
-            val noRoot = s.rootName == null
-            if (s.signedIn && !noRoot && (s.books.isNotEmpty() || s.ebooks.isNotEmpty())) {
-                TabRow(selectedTabIndex = tab) {
-                    Tab(tab == 0, { onTab(0) }, text = { Text("Audiobooks (${sorted.size})") })
-                    Tab(tab == 1, { onTab(1) }, text = { Text("Books (${sortedEbooks.size})") })
-                }
-            }
-            when {
-                !s.signedIn -> Centered {
-                    Text("Stream audiobooks and read ebooks straight from your Google Drive.", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onSignIn) { Text("Connect Google Drive") }
-                }
-                noRoot -> Centered {
-                    Text("Pick the Drive folder that holds your audiobooks and ebooks.", style = MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.height(16.dp))
-                    Button(onClick = onPickFolder) { Text("Choose folder") }
-                }
-                s.books.isEmpty() && s.ebooks.isEmpty() && !s.busy -> Centered {
-                    Text("Nothing here yet.")
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = { AppModel.refreshLibrary() }) { Text("Scan ${s.rootName}") }
-                }
-                tab == 0 && s.books.isEmpty() -> Centered { Text("No audiobooks in this folder.") }
-                tab == 0 && sorted.isEmpty() -> Centered {
-                    Text("All audiobooks are hidden.")
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
-                }
-                tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(sorted, key = { it.id }) { book ->
-                        BookRow(book, s.progress[book.id]) {
-                            AppModel.play(book)
-                            onOpenPlayer()
-                        }
-                        HorizontalDivider()
-                    }
-                }
-                s.ebooks.isEmpty() -> Centered { Text("No ebooks in this folder.\nEPUB, PDF, MOBI/AZW3, FB2, CBZ/CBR, DOCX, TXT and more are supported.") }
-                sortedEbooks.isEmpty() -> Centered {
-                    Text("All books are hidden.")
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
-                }
-                else -> LazyColumn(Modifier.fillMaxSize()) {
-                    items(sortedEbooks, key = { it.id }) { book ->
-                        EbookRow(book, s.ebookPos[book.id], book.id in s.ebookPins) { onOpenBook(book) }
-                        HorizontalDivider()
-                    }
-                }
-            }
         }
+      }
     }
 }
 
