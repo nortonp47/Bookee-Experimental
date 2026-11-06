@@ -135,9 +135,13 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
+    /** Swiping the app out of recents is a real close: save, stop, and remove the media tile. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep playing when swiped away; only shut down if nothing is playing.
-        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        save()
+        syncSoon()
+        player.stop()
+        player.clearMediaItems()
+        stopSelf()
     }
 
     override fun onDestroy() {

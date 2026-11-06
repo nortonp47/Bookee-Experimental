@@ -105,6 +105,7 @@ object AppModel {
                 }
             })
             refreshPlayer()
+            if (foreground) restoreTile()
         }, ContextCompat.getMainExecutor(appCtx))
 
         // The service writes progress to Store; mirror it into UI state.
@@ -228,10 +229,30 @@ object AppModel {
         return state.value.books.firstOrNull { it.id == id }
     }
 
-    fun play(book: Book) {
+    private var foreground = false
+
+    /** Called when the app comes on screen / leaves it. Bringing it on screen puts the media tile back. */
+    fun onAppVisible(visible: Boolean) {
+        foreground = visible
+        if (visible) restoreTile()
+    }
+
+    /** Re-creates the (paused) media tile if it was dismissed or the app was fully closed. */
+    private fun restoreTile() {
+        val c = controller ?: return
+        if (c.mediaItemCount > 0) {
+            if (c.playbackState == Player.STATE_IDLE) c.prepare()
+            return
+        }
+        val prog = Store.progress().values.filter { !it.finished }.maxByOrNull { it.updatedAt } ?: return
+        val book = state.value.books.firstOrNull { it.id == prog.bookId && it.id !in state.value.hidden } ?: return
+        play(book, autoPlay = false)
+    }
+
+    fun play(book: Book, autoPlay: Boolean = true) {
         val c = controller ?: return
         if (isLoaded(book)) {
-            c.play()
+            if (autoPlay) c.play()
             return
         }
         scope.launch {
@@ -246,7 +267,7 @@ object AppModel {
             c.setMediaItems(items, idx, pos)
             c.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
             c.prepare()
-            c.play()
+            if (autoPlay) c.play()
         }
     }
 

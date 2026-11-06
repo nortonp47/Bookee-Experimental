@@ -57,6 +57,16 @@ class MainActivity : ComponentActivity() {
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
+    override fun onStart() {
+        super.onStart()
+        AppModel.onAppVisible(true)
+    }
+
+    override fun onStop() {
+        AppModel.onAppVisible(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppModel.init(this)
