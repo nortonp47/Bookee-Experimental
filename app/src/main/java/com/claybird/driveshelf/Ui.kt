@@ -725,6 +725,14 @@ private fun BookTile(
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
                 }
+                if (stats != null && !reordering) {
+                    Text(
+                        "${(stats.fraction * 100).toInt()}%",
+                        color = Color.White, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                            .background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
                 if (reordering) {
                     Row(
                         Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)),
@@ -735,32 +743,40 @@ private fun BookTile(
                     }
                 }
             } else {
-                Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.padding(8.dp)) {
-                    Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(book.title, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Text(status, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Button(onClick = onPlay, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-                            Text(if (started) "Resume" else if (prog?.finished == true) "Play again" else "Play")
+                val ink = MaterialTheme.colorScheme.onSecondaryContainer
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.padding(8.dp)) {
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(book.title, color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Text(status, color = ink, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Button(
+                                onClick = onPlay,
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    if (started) "Resume" else if (prog?.finished == true) "Play again" else "Play",
+                                    color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                )
+                            }
                         }
-                    }
-                    Box(Modifier.align(Alignment.TopEnd)) {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp)) }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
-                            DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
-                            DropdownMenuItem(
-                                text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
-                                onClick = { menu = false; AppModel.togglePin(book) },
-                            )
+                        Box(Modifier.align(Alignment.TopEnd)) {
+                            IconButton(onClick = { menu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp), tint = ink) }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
+                                DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
+                                DropdownMenuItem(
+                                    text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
+                                    onClick = { menu = false; AppModel.togglePin(book) },
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        // The shelf: a thin ledge under each book, with reading progress sitting on it.
-        if (stats != null) LinearProgressIndicator(progress = { stats.fraction }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp))
-        else Spacer(Modifier.height(9.dp))
-        Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(4.dp).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(2.dp)))
     }
 }
 
