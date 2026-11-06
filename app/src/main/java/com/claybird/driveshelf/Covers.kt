@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -202,9 +203,9 @@ object Covers {
     /** Everything worth offering: the folder's own images first, then Apple's catalog, then audiobookcovers.com. */
     suspend fun candidates(book: Book, query: String): List<Candidate> = kotlinx.coroutines.coroutineScope {
         val q = query.trim()
-        val folder = kotlinx.coroutines.async { folderImages(book) }
-        val apple = kotlinx.coroutines.async { if (q.isEmpty()) emptyList() else itunes(q) }
-        val other = kotlinx.coroutines.async { if (q.isEmpty() || !Store.onlineCovers) emptyList() else abc(q) }
+        val folder = async { folderImages(book) }
+        val apple = async { if (q.isEmpty()) emptyList() else itunes(q) }
+        val other = async { if (q.isEmpty() || !Store.onlineCovers) emptyList() else abc(q) }
         val seen = HashSet<String>()
         (folder.await() + apple.await() + other.await()).filter { seen.add(it.value) }
     }
