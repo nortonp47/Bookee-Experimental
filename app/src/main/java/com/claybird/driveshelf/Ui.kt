@@ -289,10 +289,12 @@ private fun LibraryScreen(
                     ),
                 )
                 Surface(color = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
-                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            IconButton(onClick = { AppModel.skipBack() }, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds", Modifier.size(32.dp))
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
+                        // On narrow screens the card shrinks to just the cover so it never touches the skip button.
+                        val compact = maxWidth < 380.dp
+                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            IconButton(onClick = { AppModel.skipBack() }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds", Modifier.size(30.dp))
                             }
                             FilledIconButton(
                                 onClick = {
@@ -304,12 +306,12 @@ private fun LibraryScreen(
                             ) {
                                 Icon(if (p.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/pause", Modifier.size(42.dp))
                             }
-                            IconButton(onClick = { AppModel.skipForward() }, modifier = Modifier.size(52.dp)) {
-                                Icon(Icons.Filled.FastForward, "Forward ${Store.skipForwardSec} seconds", Modifier.size(32.dp))
+                            IconButton(onClick = { AppModel.skipForward() }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Filled.FastForward, "Forward ${Store.skipForwardSec} seconds", Modifier.size(30.dp))
                             }
                         }
                         Surface(
-                            modifier = Modifier.align(Alignment.BottomEnd).width(116.dp).clip(RoundedCornerShape(12.dp)).clickable {
+                            modifier = Modifier.align(Alignment.BottomEnd).width(if (compact) 44.dp else 100.dp).clip(RoundedCornerShape(12.dp)).clickable {
                                 AppModel.currentBook()?.let { AppModel.play(it) }
                                 onOpenPlayer()
                             },
@@ -317,9 +319,11 @@ private fun LibraryScreen(
                             tonalElevation = 8.dp,
                         ) {
                             Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Cover(AppModel.currentBook(), p.bookTitle, 34.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text(p.bookTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                Cover(AppModel.currentBook(), p.bookTitle, if (compact) 34.dp else 30.dp)
+                                if (!compact) {
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(p.bookTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }
