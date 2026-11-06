@@ -5,6 +5,16 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -18,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -168,8 +179,27 @@ private fun LibraryScreen(
     }
 
     var pickFor by remember { mutableStateOf<Book?>(null) }
+    var chooseArt by remember { mutableStateOf(false) }
     pickFor?.let { b -> CoverPicker(b) { pickFor = null } }
-    if (settings) SettingsDialog(onDismiss = { settings = false })
+    if (chooseArt) {
+        AlertDialog(
+            onDismissRequest = { chooseArt = false },
+            title = { Text("Change artwork for…") },
+            text = {
+                LazyColumn {
+                    items(sorted, key = { it.id }) { b ->
+                        ListItem(
+                            modifier = Modifier.clickable { chooseArt = false; pickFor = b },
+                            leadingContent = { Cover(b, b.title, 40.dp) },
+                            headlineContent = { Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { chooseArt = false }) { Text("Cancel") } },
+        )
+    }
+    if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true })
 
     Scaffold(
         topBar = {
@@ -189,17 +219,39 @@ private fun LibraryScreen(
         },
         bottomBar = {
             if (p.hasMedia) {
-                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPlayer)) {
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.bookTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                            Text(p.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
+                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            IconButton(onClick = { AppModel.skipBack() }, modifier = Modifier.size(52.dp)) {
+                                Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds", Modifier.size(32.dp))
+                            }
+                            FilledIconButton(
+                                onClick = {
+                                    val c = AppModel.controller ?: return@FilledIconButton
+                                    if (c.isPlaying) c.pause() else c.play()
+                                },
+                                modifier = Modifier.size(72.dp),
+                                shape = CircleShape,
+                            ) {
+                                Icon(if (p.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/pause", Modifier.size(42.dp))
+                            }
+                            IconButton(onClick = { AppModel.skipForward() }, modifier = Modifier.size(52.dp)) {
+                                Icon(Icons.Filled.FastForward, "Forward ${Store.skipForwardSec} seconds", Modifier.size(32.dp))
+                            }
                         }
-                        IconButton(onClick = {
-                            val c = AppModel.controller ?: return@IconButton
-                            if (c.isPlaying) c.pause() else c.play()
-                        }) {
-                            Icon(if (p.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/pause")
+                        Surface(
+                            modifier = Modifier.align(Alignment.BottomEnd).width(116.dp).clip(RoundedCornerShape(12.dp)).clickable {
+                                AppModel.currentBook()?.let { AppModel.play(it) }
+                                onOpenPlayer()
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            tonalElevation = 8.dp,
+                        ) {
+                            Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Cover(AppModel.currentBook(), p.bookTitle, 34.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text(p.bookTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
@@ -241,7 +293,7 @@ private fun LibraryScreen(
                 }
                 tab == 0 -> LazyColumn(Modifier.fillMaxSize()) {
                     items(sorted, key = { it.id }) { book ->
-                        BookRow(book, s.progress[book.id], onLongClick = { pickFor = book }) {
+                        BookRow(book, s.progress[book.id]) {
                             AppModel.play(book)
                             onOpenPlayer()
                         }
@@ -522,7 +574,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun BookRow(book: Book, prog: Progress?, onLongClick: () -> Unit, onClick: () -> Unit) {
+private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
     val downloads by Offline.progress.collectAsState()
     val offline by Offline.done.collectAsState()
 
@@ -538,7 +590,7 @@ private fun BookRow(book: Book, prog: Progress?, onLongClick: () -> Unit, onClic
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
     ListItem(
-        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.clickable(onClick = onClick),
         leadingContent = { Cover(book, book.title, 56.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -564,7 +616,7 @@ private fun BookRow(book: Book, prog: Progress?, onLongClick: () -> Unit, onClic
 }
 
 @Composable
-private fun SettingsDialog(onDismiss: () -> Unit) {
+private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
     AlertDialog(
@@ -586,6 +638,7 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
                     }
                 }
                 Text("Headset and notification buttons pick this up next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = onChangeArt, modifier = Modifier.fillMaxWidth()) { Text("Change book artwork…") }
                 var online by remember { mutableStateOf(Store.onlineCovers) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -610,15 +663,58 @@ private fun SettingsDialog(onDismiss: () -> Unit) {
 @Composable
 private fun SkipButton(back: Boolean, seconds: Int, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = onClick) {
-            Icon(if (back) Icons.Filled.FastRewind else Icons.Filled.FastForward, if (back) "Back $seconds seconds" else "Forward $seconds seconds")
+        IconButton(onClick = onClick, modifier = Modifier.size(60.dp)) {
+            Icon(if (back) Icons.Filled.FastRewind else Icons.Filled.FastForward, if (back) "Back $seconds seconds" else "Forward $seconds seconds", Modifier.size(40.dp))
         }
-        Text("${seconds}s", style = MaterialTheme.typography.labelSmall)
+        Text("${seconds}s", style = MaterialTheme.typography.labelMedium)
     }
+}
+
+/** Dark palette pulled from the cover: deep background tone from its darkest rich colour, accent from its most vivid. */
+private fun artScheme(b: Bitmap): ColorScheme {
+    val pal = androidx.palette.graphics.Palette.from(b).maximumColorCount(24).generate()
+    val seed = pal.getDarkMutedColor(pal.getDarkVibrantColor(pal.getDominantColor(0xFF2A2A2A.toInt())))
+    val acc = pal.getVibrantColor(pal.getLightVibrantColor(pal.getDominantColor(0xFFBBBBBB.toInt())))
+    fun tone(c: Int, sMax: Float, l: Float, sMin: Float = 0f): Color {
+        val h = FloatArray(3)
+        androidx.core.graphics.ColorUtils.colorToHSL(c, h)
+        h[1] = h[1].coerceIn(sMin, sMax)
+        h[2] = l
+        return Color(androidx.core.graphics.ColorUtils.HSLToColor(h))
+    }
+    val bg = tone(seed, 0.55f, 0.10f)
+    val bg2 = tone(seed, 0.5f, 0.15f)
+    val bg3 = tone(seed, 0.5f, 0.21f)
+    val primary = tone(acc, 1f, 0.72f, 0.45f)
+    return darkColorScheme(
+        primary = primary, onPrimary = Color(0xFF111111),
+        primaryContainer = tone(acc, 0.8f, 0.30f, 0.3f), onPrimaryContainer = Color.White,
+        secondary = primary, secondaryContainer = bg3, onSecondaryContainer = Color.White,
+        background = bg, onBackground = Color.White,
+        surface = bg, onSurface = Color.White, onSurfaceVariant = Color(0xFFD6D6D6), surfaceVariant = bg3,
+        surfaceContainerLow = bg2, surfaceContainer = bg2, surfaceContainerHigh = bg3, surfaceContainerHighest = bg3,
+        outline = Color(0x99FFFFFF), outlineVariant = Color(0x33FFFFFF),
+    )
 }
 
 @Composable
 private fun PlayerScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val p by AppModel.player.collectAsState()
+    val s by AppModel.state.collectAsState()
+    val version by Covers.version.collectAsState()
+    val book = s.books.firstOrNull { it.id == p.bookId }
+    val art by produceState<Bitmap?>(null, book?.id, version) { value = book?.let { Covers.bitmap(ctx, it) } }
+    val scheme by produceState<ColorScheme?>(null, art) {
+        value = art?.let { b -> withContext(Dispatchers.Default) { runCatching { artScheme(b) }.getOrNull() } }
+    }
+    MaterialTheme(colorScheme = scheme ?: MaterialTheme.colorScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
+        PlayerContent(onBack, art)
+    }
+}
+
+@Composable
+private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
     val p by AppModel.player.collectAsState()
     val s by AppModel.state.collectAsState()
     val c = AppModel.controller
@@ -689,18 +785,24 @@ private fun PlayerScreen(onBack: () -> Unit) {
             TopAppBar(
                 title = { Text("Now playing") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         },
     ) { pad ->
         Column(
-            Modifier.padding(pad).padding(24.dp).fillMaxSize(),
+            Modifier.padding(pad).padding(horizontal = 18.dp).fillMaxSize().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            var picking by remember { mutableStateOf(false) }
-            Cover(book, p.bookTitle, 200.dp, onLongPress = if (book != null) ({ picking = true }) else null)
-            Text("Hold the cover to change it", style = MaterialTheme.typography.labelSmall)
-            if (picking && book != null) CoverPicker(book) { picking = false }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f).shadow(18.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
+                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                val b = art
+                if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Text(p.bookTitle.take(1).uppercase(), style = MaterialTheme.typography.displayLarge)
+            }
             Spacer(Modifier.height(20.dp))
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
@@ -732,18 +834,19 @@ private fun PlayerScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { AppModel.previous() }) { Icon(Icons.Filled.SkipPrevious, "Previous chapter or file") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceEvenly) {
+                IconButton(onClick = { AppModel.previous() }, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.SkipPrevious, "Previous chapter or file", Modifier.size(34.dp)) }
                 SkipButton(back = true, seconds = Store.skipBackSec) { AppModel.skipBack() }
                 FilledIconButton(
                     onClick = { if (c?.isPlaying == true) c.pause() else c?.play() },
-                    modifier = Modifier.size(72.dp),
+                    modifier = Modifier.size(96.dp),
+                    shape = CircleShape,
                 ) {
-                    if (p.isPlaying) Icon(Icons.Filled.Pause, "Pause", Modifier.size(40.dp))
-                    else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(40.dp))
+                    if (p.isPlaying) Icon(Icons.Filled.Pause, "Pause", Modifier.size(56.dp))
+                    else Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(56.dp))
                 }
                 SkipButton(back = false, seconds = Store.skipForwardSec) { AppModel.skipForward() }
-                IconButton(onClick = { AppModel.next() }) { Icon(Icons.Filled.SkipNext, "Next chapter or file") }
+                IconButton(onClick = { AppModel.next() }, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.SkipNext, "Next chapter or file", Modifier.size(34.dp)) }
             }
             Spacer(Modifier.height(20.dp))
 
@@ -770,9 +873,10 @@ private fun PlayerScreen(onBack: () -> Unit) {
                         DropdownMenuItem(text = { Text("Off") }, onClick = { AppModel.setSleep(null); sleepMenu = false })
                     }
                 }
-                IconButton(onClick = { AppModel.addBookmark() }) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark") }
-                IconButton(onClick = { sheet = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks and parts") }
+                IconButton(onClick = { AppModel.addBookmark() }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark", Modifier.size(28.dp)) }
+                IconButton(onClick = { sheet = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Bookmarks, "Bookmarks and parts", Modifier.size(28.dp)) }
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
