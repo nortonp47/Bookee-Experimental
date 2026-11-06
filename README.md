@@ -37,3 +37,7 @@ Books tab in the same library, scanned from the same Drive folder.
 - Reader: paged or scrolling, themes, fonts, size, spacing, margins, justification, hyphenation, brightness, tap zones and swipes. The volume keys are never used, so they keep controlling an audiobook.
 - Contents, in-book search, bookmarks, colour highlights with notes, read aloud, audiobook mini-controls in the reader, whole-book progress and time left.
 - Position, bookmarks and highlights sync through your own Drive app data (ebooks.json). Hiding works for both books and audiobooks.
+
+## Android Auto
+
+Audiobooks appear in the car's media list (most recently played first) with cover art; tap one to resume where you left off, or say "play <title>". Android Auto only lists apps from the Play Store unless you enable it: in the Android Auto app open Settings, tap Version ten times to unlock developer settings, then turn on **Unknown sources**. Ebooks are not shown in the car.

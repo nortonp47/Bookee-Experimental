@@ -242,20 +242,7 @@ object AppModel {
             val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
             // Back up a few seconds on resume so you hear the sentence you were in the middle of.
             val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
-            val items = book.files.mapIndexed { i, f ->
-                MediaItem.Builder()
-                    .setMediaId("${book.id}|$i|${f.id}")
-                    .setUri(DriveApi.mediaUrl(f.id))
-                    .setMediaMetadata(
-                        MediaMetadata.Builder()
-                            .setTitle(f.name.substringBeforeLast('.'))
-                            .setArtist(book.title)
-                            .setAlbumTitle(book.title)
-                            .apply { art?.let { setArtworkUri(it) } }
-                            .build(),
-                    )
-                    .build()
-            }
+            val items = PlaybackService.buildItems(book, art)
             c.setMediaItems(items, idx, pos)
             c.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
             c.prepare()

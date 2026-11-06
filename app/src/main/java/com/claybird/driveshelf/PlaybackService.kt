@@ -2,7 +2,19 @@
 
 package com.claybird.driveshelf
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
+import com.google.common.collect.ImmutableList
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.SettableFuture
+import java.io.ByteArrayOutputStream
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -13,7 +25,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,8 +36,8 @@ import kotlinx.coroutines.launch
  * Owns the player so playback survives the UI being closed, and owns progress saving so the
  * position is written even when the app is not on screen.
  */
-class PlaybackService : MediaSessionService() {
-    private var session: MediaSession? = null
+class PlaybackService : MediaLibraryService() {
+    private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -78,7 +89,7 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
-        session = MediaSession.Builder(this, player).build()
+        session = MediaLibrarySession.Builder(this, player, LibraryCallback()).build()
 
         scope.launch {
             var ticks = 0
@@ -115,7 +126,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch(Dispatchers.IO) { Sync.run() }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = session
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep playing when swiped away; only shut down if nothing is playing.
@@ -131,5 +142,144 @@ class PlaybackService : MediaSessionService() {
         session = null
         scope.cancel()
         super.onDestroy()
+    }
+
+    /** What Android Auto (and any other media browser) sees: a flat list of audiobooks, newest listening first. */
+    private inner class LibraryCallback : MediaLibrarySession.Callback {
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val root = MediaItem.Builder().setMediaId(ROOT_ID)
+                .setMediaMetadata(
+                    MediaMetadata.Builder().setTitle("Bookee").setIsBrowsable(true).setIsPlayable(false)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS).build(),
+                ).build()
+            return Futures.immediateFuture(LibraryResult.ofItem(root, params))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String,
+            page: Int, pageSize: Int, params: LibraryParams?,
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            val out = SettableFuture.create<LibraryResult<ImmutableList<MediaItem>>>()
+            if (parentId != ROOT_ID) {
+                out.set(LibraryResult.ofItemList(ImmutableList.of(), params))
+                return out
+            }
+            scope.launch {
+                try {
+                    val items = orderedBooks().drop(page * pageSize).take(pageSize).map { browseItem(this@PlaybackService, it) }
+                    out.set(LibraryResult.ofItemList(ImmutableList.copyOf(items), params))
+                } catch (e: Exception) {
+                    out.set(LibraryResult.ofItemList(ImmutableList.of(), params))
+                }
+            }
+            return out
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession, browser: MediaSession.ControllerInfo, mediaId: String,
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            val book = bookFor(mediaId) ?: return Futures.immediateFuture(LibraryResult.ofError(LibraryResult.RESULT_ERROR_BAD_VALUE))
+            val out = SettableFuture.create<LibraryResult<MediaItem>>()
+            scope.launch { out.set(LibraryResult.ofItem(browseItem(this@PlaybackService, book), null)) }
+            return out
+        }
+
+        /** Turns "play this book" (from the car screen, a voice search, or the last-played button) into the real track list. */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaItemsWithStartPosition> {
+            val first = mediaItems.firstOrNull()
+            val wantsBook = first != null && (first.mediaId.startsWith(BOOK_PREFIX) || first.mediaId.isEmpty() ||
+                first.requestMetadata.searchQuery != null) && first.localConfiguration == null
+            if (!wantsBook) return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+            val book = bookFor(first!!.mediaId) ?: searchBook(first.requestMetadata.searchQuery)
+                ?: return Futures.immediateFailedFuture(UnsupportedOperationException("No matching audiobook"))
+            val out = SettableFuture.create<MediaItemsWithStartPosition>()
+            scope.launch {
+                val art = Covers.fileFor(this@PlaybackService, book)?.let { Uri.fromFile(it) }
+                val saved = Store.progress()[book.id]
+                val resume = saved != null && !saved.finished
+                val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
+                val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+                player.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
+                out.set(MediaItemsWithStartPosition(buildItems(book, art), idx, pos))
+            }
+            return out
+        }
+    }
+
+    private fun visibleBooks(): List<Book> {
+        val hidden = Store.hiddenIds()
+        return Store.library().filter { it.id !in hidden && it.files.isNotEmpty() }
+    }
+
+    private fun orderedBooks(): List<Book> {
+        val prog = Store.progress()
+        return visibleBooks().sortedWith(
+            compareByDescending<Book> { prog[it.id]?.updatedAt ?: 0L }.thenBy { it.title.lowercase() },
+        )
+    }
+
+    private fun bookFor(mediaId: String): Book? {
+        if (!mediaId.startsWith(BOOK_PREFIX)) return null
+        val id = mediaId.removePrefix(BOOK_PREFIX)
+        return visibleBooks().firstOrNull { it.id == id }
+    }
+
+    /** Voice search ("play Dungeon Crawler Carl"); an empty query means "whatever I was last listening to". */
+    private fun searchBook(query: String?): Book? {
+        val books = orderedBooks()
+        val q = query?.trim()?.lowercase().orEmpty()
+        if (q.isEmpty()) return books.firstOrNull()
+        return books.firstOrNull { it.title.lowercase().contains(q) }
+            ?: books.firstOrNull { b -> q.split(' ').filter { it.length > 2 }.all { b.title.lowercase().contains(it) } }
+    }
+
+    companion object {
+        const val ROOT_ID = "bookee_root"
+        const val BOOK_PREFIX = "book:"
+
+        /** The playable track list for a book. mediaId = bookId|index|fileId, which progress saving relies on. */
+        fun buildItems(book: Book, art: Uri?): List<MediaItem> = book.files.mapIndexed { i, f ->
+            MediaItem.Builder()
+                .setMediaId("${book.id}|$i|${f.id}")
+                .setUri(DriveApi.mediaUrl(f.id))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(f.name.substringBeforeLast('.'))
+                        .setArtist(book.title)
+                        .setAlbumTitle(book.title)
+                        .apply { art?.let { setArtworkUri(it) } }
+                        .build(),
+                )
+                .build()
+        }
+
+        /** One book as a row on the car screen. Art is embedded as a small JPEG because the car host can't read our files. */
+        suspend fun browseItem(ctx: Context, book: Book): MediaItem {
+            val bytes = runCatching {
+                Covers.bitmap(ctx, book)?.let { b ->
+                    val side = 320
+                    val scale = side.toFloat() / maxOf(b.width, b.height)
+                    val small = if (scale < 1f) Bitmap.createScaledBitmap(b, (b.width * scale).toInt().coerceAtLeast(1), (b.height * scale).toInt().coerceAtLeast(1), true) else b
+                    ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+                }
+            }.getOrNull()
+            return MediaItem.Builder()
+                .setMediaId(BOOK_PREFIX + book.id)
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(book.title)
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_AUDIO_BOOK)
+                        .apply { bytes?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) } }
+                        .build(),
+                )
+                .build()
+        }
     }
 }
