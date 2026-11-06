@@ -48,8 +48,21 @@ data class Bookmark(
     }
 }
 
+/** Whether this user hides a book. Newest flag wins when devices sync, so unhiding syncs too. */
+data class HiddenFlag(val bookId: String, val hidden: Boolean, val updatedAt: Long) {
+    fun toJson(): JSONObject = JSONObject().put("b", bookId).put("h", hidden).put("t", updatedAt)
+
+    companion object {
+        fun fromJson(o: JSONObject) = HiddenFlag(o.getString("b"), o.optBoolean("h", true), o.getLong("t"))
+    }
+}
+
 /** What gets mirrored to Drive's hidden appDataFolder so other devices pick up where you left off. */
-data class SyncData(val progress: Map<String, Progress>, val bookmarks: List<Bookmark>)
+data class SyncData(
+    val progress: Map<String, Progress>,
+    val bookmarks: List<Bookmark>,
+    val hidden: List<HiddenFlag> = emptyList(),
+)
 
 data class BookStats(val fraction: Float, val remainingMs: Long?, val exact: Boolean = false)
 
@@ -300,6 +313,25 @@ object Store {
         writeBookmarks(allBookmarks().map { if (it.id == id) it.copy(deleted = true) else it })
     }
 
+    // ---- hidden books (per Google account, since each account has its own sync file) ----
+
+    @Synchronized
+    fun hiddenFlags(): List<HiddenFlag> {
+        val raw = sp.getString("hidden", null) ?: return emptyList()
+        return runCatching { parseHidden(JSONArray(raw)) }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun hiddenIds(): Set<String> = hiddenFlags().filter { it.hidden }.map { it.bookId }.toSet()
+
+    @Synchronized
+    fun setHidden(ids: Collection<String>, hidden: Boolean) {
+        val now = System.currentTimeMillis()
+        val m = hiddenFlags().associateBy { it.bookId }.toMutableMap()
+        ids.forEach { m[it] = HiddenFlag(it, hidden, now) }
+        writeHidden(m.values.sortedBy { it.bookId })
+    }
+
     // ---- offline pins ----
 
     @Synchronized
@@ -315,7 +347,7 @@ object Store {
     // ---- sync ----
 
     @Synchronized
-    fun snapshot(): SyncData = SyncData(progress(), allBookmarks().sortedBy { it.id })
+    fun snapshot(): SyncData = SyncData(progress(), allBookmarks().sortedBy { it.id }, hiddenFlags().sortedBy { it.bookId })
 
     /** Newest progress per book wins; bookmarks are unioned and a delete on either side sticks. */
     @Synchronized
@@ -331,9 +363,16 @@ object Store {
             marks[r.id] = if (l == null) r else l.copy(deleted = l.deleted || r.deleted)
         }
         val sorted = marks.values.sortedBy { it.id }
+        val hid = hiddenFlags().associateBy { it.bookId }.toMutableMap()
+        for (r in remote.hidden) {
+            val l = hid[r.bookId]
+            if (l == null || r.updatedAt > l.updatedAt) hid[r.bookId] = r
+        }
+        val hidSorted = hid.values.sortedBy { it.bookId }
         writeProgress(prog)
         writeBookmarks(sorted)
-        return SyncData(prog, sorted)
+        writeHidden(hidSorted)
+        return SyncData(prog, sorted, hidSorted)
     }
 
     private fun writeProgress(m: Map<String, Progress>) {
@@ -341,6 +380,15 @@ object Store {
         m.values.forEach { arr.put(it.toJson()) }
         sp.edit().putString("progress", arr.toString()).apply()
     }
+
+    private fun writeHidden(l: List<HiddenFlag>) {
+        val arr = JSONArray()
+        l.forEach { arr.put(it.toJson()) }
+        sp.edit().putString("hidden", arr.toString()).apply()
+    }
+
+    fun parseHidden(arr: JSONArray): List<HiddenFlag> =
+        (0 until arr.length()).map { HiddenFlag.fromJson(arr.getJSONObject(it)) }
 
     private fun writeBookmarks(l: List<Bookmark>) {
         val arr = JSONArray()

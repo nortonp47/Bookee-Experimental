@@ -36,10 +36,12 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +55,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -90,10 +93,12 @@ fun App(onSignIn: () -> Unit) {
     when (screen) {
         "player" -> PlayerScreen(onBack = { screen = "library" })
         "picker" -> PickerScreen(onDone = { screen = "library" })
+        "manage" -> ManageScreen(onBack = { screen = "library" })
         else -> LibraryScreen(
             onSignIn = onSignIn,
             onPickFolder = { screen = "picker" },
             onOpenPlayer = { screen = "player" },
+            onManage = { screen = "manage" },
         )
     }
 }
@@ -120,14 +125,14 @@ private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit
 }
 
 @Composable
-private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit) {
+private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit) {
     val s by AppModel.state.collectAsState()
     val p by AppModel.player.collectAsState()
     var settings by remember { mutableStateOf(false) }
 
     // Books you're in the middle of come first, most recent on top; the rest alphabetically.
-    val sorted = remember(s.books, s.progress) {
-        s.books.sortedWith(
+    val sorted = remember(s.books, s.progress, s.hidden) {
+        s.books.filter { it.id !in s.hidden }.sortedWith(
             compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished }?.updatedAt ?: 0L }
                 .thenBy { it.title.lowercase() },
         )
@@ -141,6 +146,7 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
                 title = { Text("Bookee") },
                 actions = {
                     if (s.signedIn) {
+                        IconButton(onClick = onManage) { Icon(Icons.Filled.VisibilityOff, "Choose which books show") }
                         IconButton(onClick = onPickFolder) { Icon(Icons.Filled.Folder, "Choose folder") }
                         IconButton(onClick = { AppModel.refreshLibrary() }, enabled = !s.busy) {
                             Icon(Icons.Filled.Refresh, "Rescan")
@@ -184,6 +190,11 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = onPickFolder) { Text("Choose folder") }
                 }
+                s.books.isNotEmpty() && sorted.isEmpty() -> Centered {
+                    Text("All books are hidden.")
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = onManage) { Text("Choose which books show") }
+                }
                 s.books.isEmpty() && !s.busy -> Centered {
                     Text("Nothing here yet.")
                     Spacer(Modifier.height(16.dp))
@@ -197,6 +208,62 @@ private fun LibraryScreen(onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpen
                         }
                         HorizontalDivider()
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManageScreen(onBack: () -> Unit) {
+    val s by AppModel.state.collectAsState()
+    var query by remember { mutableStateOf("") }
+    val all = remember(s.books) { s.books.sortedBy { it.title.lowercase() } }
+    val shown = remember(all, query) {
+        if (query.isBlank()) all else all.filter { it.title.contains(query.trim(), ignoreCase = true) }
+    }
+    val visibleCount = all.count { it.id !in s.hidden }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Choose your books") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            Text(
+                "$visibleCount of ${all.size} books show in your library. This is saved to your own Google account, so it does not change anyone else's view of the shared folder.",
+                Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Search titles") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            )
+            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { AppModel.setHidden(shown.map { it.id }, false) }) {
+                    Text(if (query.isBlank()) "Show all" else "Show these")
+                }
+                OutlinedButton(onClick = { AppModel.setHidden(shown.map { it.id }, true) }) {
+                    Text(if (query.isBlank()) "Hide all" else "Hide these")
+                }
+            }
+            HorizontalDivider()
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(shown, key = { it.id }) { book ->
+                    val visible = book.id !in s.hidden
+                    ListItem(
+                        modifier = Modifier.clickable { AppModel.setHidden(listOf(book.id), visible) },
+                        leadingContent = { Cover(book, book.title, 44.dp) },
+                        headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        trailingContent = { Checkbox(checked = visible, onCheckedChange = { AppModel.setHidden(listOf(book.id), !it) }) },
+                    )
+                    HorizontalDivider()
                 }
             }
         }

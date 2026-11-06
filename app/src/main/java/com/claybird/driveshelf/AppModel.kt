@@ -27,6 +27,7 @@ data class UiState(
     val books: List<Book> = emptyList(),
     val progress: Map<String, Progress> = emptyMap(),
     val bookmarks: List<Bookmark> = emptyList(),
+    val hidden: Set<String> = emptySet(),
 )
 
 data class PlayerUi(
@@ -71,6 +72,7 @@ object AppModel {
             books = books,
             progress = Store.progress(),
             bookmarks = activeBookmarks(),
+            hidden = Store.hiddenIds(),
         )
         scope.launch(Dispatchers.IO) { Offline.refresh(appCtx, books) }
 
@@ -101,7 +103,8 @@ object AppModel {
                 val s = state.value
                 val p = Store.progress()
                 val b = activeBookmarks()
-                if (p != s.progress || b != s.bookmarks) state.value = s.copy(progress = p, bookmarks = b)
+                val h = Store.hiddenIds()
+                if (p != s.progress || b != s.bookmarks || h != s.hidden) state.value = s.copy(progress = p, bookmarks = b, hidden = h)
             }
         }
     }
@@ -144,7 +147,7 @@ object AppModel {
         state.value = state.value.copy(signedIn = true, message = null)
         scope.launch {
             Sync.run()
-            state.value = state.value.copy(progress = Store.progress(), bookmarks = activeBookmarks())
+            state.value = state.value.copy(progress = Store.progress(), bookmarks = activeBookmarks(), hidden = Store.hiddenIds())
             if (Store.rootId != null && state.value.books.isEmpty()) refreshLibrary() else startIndexing()
         }
     }
@@ -153,7 +156,8 @@ object AppModel {
     fun startIndexing() {
         if (indexJob?.isActive == true) return
         val prog = Store.progress()
-        val ordered = state.value.books.sortedByDescending { prog[it.id]?.takeIf { p -> !p.finished }?.updatedAt ?: 0L }
+        val hiddenNow = state.value.hidden
+        val ordered = state.value.books.filter { it.id !in hiddenNow }.sortedByDescending { prog[it.id]?.takeIf { p -> !p.finished }?.updatedAt ?: 0L }
         if (ordered.isEmpty()) return
         indexJob = scope.launch(Dispatchers.IO) {
             Indexer.run(ordered) { indexVersion.value = indexVersion.value + 1 }
@@ -340,6 +344,17 @@ object AppModel {
         Store.deleteBookmark(id)
         state.value = state.value.copy(bookmarks = activeBookmarks())
         scope.launch(Dispatchers.IO) { Sync.run() }
+    }
+
+    // ---- hidden books ----
+
+    /** Hide or show many books at once. Syncs through this Google account's own Drive app data. */
+    fun setHidden(ids: Collection<String>, hidden: Boolean) {
+        if (ids.isEmpty()) return
+        Store.setHidden(ids, hidden)
+        state.value = state.value.copy(hidden = Store.hiddenIds())
+        scope.launch(Dispatchers.IO) { Sync.run() }
+        if (!hidden) startIndexing()
     }
 
     // ---- offline ----

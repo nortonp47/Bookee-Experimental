@@ -116,12 +116,13 @@ object DriveApi {
     fun readSync(): SyncData {
         val id = findProgressFileId() ?: return SyncData(emptyMap(), emptyList())
         client.newCall(Request.Builder().url("$BASE/files/$id?alt=media").build()).execute().use { r ->
-            if (r.code == 404) { progressFileId = null; return SyncData(emptyMap(), emptyList()) }
+            if (r.code == 404) { progressFileId = null; return SyncData(emptyMap(), emptyList(), emptyList()) }
             if (!r.isSuccessful) throw IOException("Drive ${r.code}")
             val o = JSONObject(r.body?.string().orEmpty())
             return SyncData(
                 Store.parseProgress(o.optJSONArray("items") ?: JSONArray()),
                 Store.parseBookmarks(o.optJSONArray("bookmarks") ?: JSONArray()).sortedBy { it.id },
+                Store.parseHidden(o.optJSONArray("hidden") ?: JSONArray()).sortedBy { it.bookId },
             )
         }
     }
@@ -131,7 +132,9 @@ object DriveApi {
         d.progress.values.forEach { arr.put(it.toJson()) }
         val marks = JSONArray()
         d.bookmarks.forEach { marks.put(it.toJson()) }
-        val json = JSONObject().put("v", 2).put("items", arr).put("bookmarks", marks).toString()
+        val hid = JSONArray()
+        d.hidden.forEach { hid.put(it.toJson()) }
+        val json = JSONObject().put("v", 3).put("items", arr).put("bookmarks", marks).put("hidden", hid).toString()
         val jsonType = "application/json".toMediaType()
         val id = findProgressFileId()
         val req = if (id != null) {
