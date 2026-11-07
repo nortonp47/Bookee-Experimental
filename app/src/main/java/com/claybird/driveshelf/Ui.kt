@@ -5,6 +5,7 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.ui.geometry.Offset
@@ -224,30 +225,22 @@ private fun LibraryScreen(
     var hoverKey by remember { mutableStateOf<String?>(null) }
     var hoverZone by remember { mutableStateOf(0) } // 1 = stack onto it, 2 = place before it, 3 = place after it
 
-    /** Finger moved while holding an item: it follows the finger, and whatever it is over lights up. */
-    fun dragBy(e: Entry, delta: Offset) {
-        flippedId = null
-        dragKey = e.id
-        dragOffset += delta
+    var dragCenter by remember { mutableStateOf(Offset.Zero) }
+
+    /** Works out what the dragged item is over, from where the finger is (not from where the item's slot is). */
+    fun updateHover(e: Entry) {
+        val cx = dragCenter.x
+        val cy = dragCenter.y
         var key: String? = null
         var frac = 0.5f
         if (grid) {
-            val infos = gridState.layoutInfo.visibleItemsInfo
-            val me = infos.firstOrNull { it.key == e.id }
-            if (me != null) {
-                val cx = me.offset.x + me.size.width / 2f + dragOffset.x
-                val cy = me.offset.y + me.size.height / 2f + dragOffset.y
-                val t = infos.firstOrNull { it.key != e.id && cx >= it.offset.x && cx < it.offset.x + it.size.width && cy >= it.offset.y && cy < it.offset.y + it.size.height }
-                if (t != null) { key = t.key as? String; frac = (cx - t.offset.x) / t.size.width }
+            val t = gridState.layoutInfo.visibleItemsInfo.firstOrNull {
+                it.key != e.id && cx >= it.offset.x && cx < it.offset.x + it.size.width && cy >= it.offset.y && cy < it.offset.y + it.size.height
             }
+            if (t != null) { key = t.key as? String; frac = (cx - t.offset.x) / t.size.width }
         } else {
-            val infos = listState.layoutInfo.visibleItemsInfo
-            val me = infos.firstOrNull { it.key == e.id }
-            if (me != null) {
-                val cy = me.offset + me.size / 2f + dragOffset.y
-                val t = infos.firstOrNull { it.key != e.id && cy >= it.offset && cy < it.offset + it.size }
-                if (t != null) { key = t.key as? String; frac = (cy - t.offset) / t.size }
-            }
+            val t = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != e.id && cy >= it.offset && cy < it.offset + it.size }
+            if (t != null) { key = t.key as? String; frac = (cy - t.offset) / t.size }
         }
         val target = entries.firstOrNull { it.id == key }
         hoverKey = target?.id
@@ -256,6 +249,51 @@ private fun LibraryScreen(
             e.book != null && frac >= 0.25f && frac <= 0.75f -> 1
             frac < 0.5f -> 2
             else -> 3
+        }
+    }
+
+    /** Finger moved while holding an item: it follows the finger, and whatever it is over lights up. */
+    fun dragBy(e: Entry, delta: Offset) {
+        flippedId = null
+        if (dragKey != e.id) {
+            dragKey = e.id
+            dragCenter = if (grid) {
+                gridState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == e.id }
+                    ?.let { Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f) }
+            } else {
+                listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == e.id }
+                    ?.let { Offset(0f, it.offset + it.size / 2f) }
+            } ?: Offset.Zero
+        }
+        dragOffset += delta
+        dragCenter += delta
+        updateHover(e)
+    }
+
+    // Holding an item near the top or bottom edge scrolls the shelf; the item keeps following the finger.
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    LaunchedEffect(dragKey) {
+        if (dragKey == null) return@LaunchedEffect
+        while (true) {
+            delay(16)
+            val e = entries.firstOrNull { it.id == dragKey } ?: break
+            val h = (if (grid) gridState.layoutInfo.viewportSize.height else listState.layoutInfo.viewportSize.height).toFloat()
+            val zone = with(density) { 100.dp.toPx() }
+            val top = zone
+            val bottom = h - with(density) { (if (p.hasMedia) 230.dp else 100.dp).toPx() }
+            val y = dragCenter.y
+            val speed = when {
+                y < top -> -((top - y) / zone).coerceIn(0.15f, 1f) * 28f
+                y > bottom -> ((y - bottom) / zone).coerceIn(0.15f, 1f) * 28f
+                else -> 0f
+            }
+            if (speed != 0f) {
+                val used = if (grid) gridState.scrollBy(speed) else listState.scrollBy(speed)
+                if (used != 0f) {
+                    dragOffset += Offset(0f, used)
+                    updateHover(e)
+                }
+            }
         }
     }
 
