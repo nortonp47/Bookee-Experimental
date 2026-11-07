@@ -368,7 +368,7 @@ private fun LibraryScreen(
     shelves.firstOrNull { it.id == openStackId }?.let { st ->
         val byId = visible.associateBy { it.id }
         StackSheet(
-            stack = st, books = st.bookIds.mapNotNull { byId[it] }, progress = s.progress,
+            stack = st, books = st.bookIds.mapNotNull { byId[it] }, progress = s.progress, grid = grid,
             onDismiss = { openStackId = null },
             onPlay = { b -> openStackId = null; AppModel.play(b); onOpenPlayer() },
             onChange = { n -> saveShelves(shelves.map { if (it.id == n.id) n else it }) },
@@ -982,7 +982,7 @@ private fun StackRow(
 /** The books inside a stack, in series order. */
 @Composable
 private fun StackSheet(
-    stack: Shelf, books: List<Book>, progress: Map<String, Progress>,
+    stack: Shelf, books: List<Book>, progress: Map<String, Progress>, grid: Boolean,
     onDismiss: () -> Unit, onPlay: (Book) -> Unit, onChange: (Shelf) -> Unit, onRemove: (Book) -> Unit, onRename: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -991,7 +991,37 @@ private fun StackSheet(
                 Text(stack.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "Rename stack") }
             }
-            LazyColumn {
+            fun swapAt(i: Int, delta: Int) {
+                val ids = stack.bookIds.toMutableList()
+                val j = i + delta
+                if (i < 0 || j !in ids.indices) return
+                val t = ids[i]; ids[i] = ids[j]; ids[j] = t
+                onChange(stack.copy(bookIds = ids))
+            }
+            if (grid) {
+                // Same flip-card tiles as the shelf. Hold a tile for move / remove.
+                var flipped by remember { mutableStateOf<String?>(null) }
+                LazyVerticalGrid(
+                    GridCells.Adaptive(112.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    gridItems(books, key = { it.id }) { b ->
+                        val i = stack.bookIds.indexOf(b.id)
+                        BookTile(
+                            b, progress[b.id], flipped = flipped == b.id, dragging = false, dragOffset = Offset.Zero, hint = 0,
+                            onFlip = { flipped = if (flipped == b.id) null else b.id },
+                            onPlay = { onPlay(b) },
+                            onDrag = {}, onDragEnd = {},
+                            extra = { dismiss ->
+                                DropdownMenuItem(text = { Text("Move earlier") }, enabled = i > 0, onClick = { dismiss(); swapAt(i, -1) })
+                                DropdownMenuItem(text = { Text("Move later") }, enabled = i in 0 until stack.bookIds.lastIndex, onClick = { dismiss(); swapAt(i, 1) })
+                                DropdownMenuItem(text = { Text("Remove from stack") }, onClick = { dismiss(); onRemove(b) })
+                            },
+                        )
+                    }
+                }
+            } else LazyColumn {
                 items(books, key = { it.id }) { b ->
                     var menu by remember { mutableStateOf(false) }
                     val i = stack.bookIds.indexOf(b.id)
@@ -1033,6 +1063,7 @@ private fun StackSheet(
 private fun BookTile(
     book: Book, prog: Progress?, flipped: Boolean, dragging: Boolean, dragOffset: Offset, hint: Int,
     onFlip: () -> Unit, onPlay: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit,
+    extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
@@ -1117,6 +1148,7 @@ private fun BookTile(
                         text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
                         onClick = { menu = false; AppModel.togglePin(book) },
                     )
+                    extra?.invoke { menu = false }
                 }
             }
         }
