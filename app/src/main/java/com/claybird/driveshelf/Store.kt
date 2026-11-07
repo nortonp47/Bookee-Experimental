@@ -5,6 +5,9 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** A stack of books (a series folder you made on the shelf). Local to this phone. */
+data class Shelf(val id: String, val name: String, val bookIds: List<String>)
+
 data class AudioFile(val id: String, val name: String, val size: Long)
 
 data class Book(val id: String, val title: String, val files: List<AudioFile>, val coverId: String? = null)
@@ -123,6 +126,26 @@ object Store {
     var bookOrder: List<String>
         get() = runCatching { JSONArray(sp.getString("book_order", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         set(v) { sp.edit().putString("book_order", JSONArray(v).toString()).apply() }
+
+    var shelves: List<Shelf>
+        get() = runCatching {
+            JSONArray(sp.getString("shelves", "[]")).let { a ->
+                (0 until a.length()).map { i ->
+                    val o = a.getJSONObject(i)
+                    Shelf(o.getString("i"), o.getString("n"), o.getJSONArray("b").let { b -> (0 until b.length()).map { b.getString(it) } })
+                }
+            }
+        }.getOrDefault(emptyList())
+        set(v) {
+            val a = JSONArray()
+            v.forEach { a.put(JSONObject().put("i", it.id).put("n", it.name).put("b", JSONArray(it.bookIds))) }
+            sp.edit().putString("shelves", a.toString()).apply()
+        }
+
+    /** Lets Dolby / EQ / spatial audio treat playback as media instead of speech. */
+    var systemAudioEffects: Boolean
+        get() = sp.getBoolean("audio_fx", true)
+        set(v) { sp.edit().putBoolean("audio_fx", v).apply() }
 
     /** Look up covers online for books without one. Sends only the book title to audiobookcovers.com. */
     var onlineCovers: Boolean

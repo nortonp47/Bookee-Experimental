@@ -59,8 +59,9 @@ class PlaybackService : MediaLibraryService() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder()
-                    .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+                    .setContentType(if (Store.systemAudioEffects) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_SPEECH)
                     .setUsage(C.USAGE_MEDIA)
+                    .setSpatializationBehavior(C.SPATIALIZATION_BEHAVIOR_AUTO)
                     .build(),
                 true,
             )
@@ -71,7 +72,8 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(
                 // Bigger buffer than default: audiobooks are one steady stream and phones lose signal.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(30_000, 180_000, 2_500, 5_000)
+                    .setBufferDurationsMs(120_000, 600_000, 4_000, 15_000)
+                    .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
             .build()

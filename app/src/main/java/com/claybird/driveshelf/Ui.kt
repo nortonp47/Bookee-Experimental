@@ -5,6 +5,13 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -178,78 +185,115 @@ private fun LibraryScreen(
     var grid by remember { mutableStateOf(Store.libraryGrid) }
     var sortMode by remember { mutableStateOf(Store.sortMode) }
     var order by remember { mutableStateOf(Store.bookOrder) }
-    var reordering by remember { mutableStateOf(false) }
+    var shelves by remember { mutableStateOf(Store.shelves) }
     var sortMenu by remember { mutableStateOf(false) }
     var flippedId by remember { mutableStateOf<String?>(null) }
+    var openStackId by remember { mutableStateOf<String?>(null) }
+    var renameId by remember { mutableStateOf<String?>(null) }
 
-    // Default: books you're in the middle of first (most recent on top), the rest alphabetically.
-    val sorted = remember(s.books, s.progress, s.hidden, sortMode, order) {
-        val vis = s.books.filter { it.id !in s.hidden }
+    fun saveShelves(l: List<Shelf>) { shelves = l; Store.shelves = l }
+    fun setSort(m: String) { sortMode = m; Store.sortMode = m }
+
+    val visible = remember(s.books, s.hidden) { s.books.filter { it.id !in s.hidden } }
+
+    // What's on the shelf: loose books and stacks (series folders), in the chosen order.
+    val entries = remember(visible, shelves, s.progress, sortMode, order) {
+        val byId = visible.associateBy { it.id }
+        val stacked = shelves.flatMap { it.bookIds }.toSet()
+        val list = mutableListOf<Entry>()
+        visible.filter { it.id !in stacked }.forEach { list += Entry(it.id, it.title, it, null, listOf(it)) }
+        shelves.forEach { sh ->
+            val bs = sh.bookIds.mapNotNull { byId[it] }
+            if (bs.isNotEmpty()) list += Entry(sh.id, sh.name, null, sh, bs)
+        }
+        fun recent(e: Entry) = e.books.maxOf { b -> s.progress[b.id]?.takeIf { pr -> !pr.finished && !pr.unplayed }?.updatedAt ?: 0L }
         when (sortMode) {
-            "title" -> vis.sortedBy { it.title.lowercase() }
+            "title" -> list.sortedBy { it.title.lowercase() }
             "custom" -> {
                 val idx = order.withIndex().associate { it.value to it.index }
-                vis.sortedWith(compareBy<Book> { idx[it.id] ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
+                list.sortedWith(compareBy<Entry> { idx[it.id] ?: Int.MAX_VALUE }.thenBy { it.title.lowercase() })
             }
-            else -> vis.sortedWith(
-                compareByDescending<Book> { s.progress[it.id]?.takeIf { pr -> !pr.finished && !pr.unplayed }?.updatedAt ?: 0L }
-                    .thenBy { it.title.lowercase() },
-            )
+            else -> list.sortedWith(compareByDescending<Entry> { recent(it) }.thenBy { it.title.lowercase() })
         }
     }
 
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    var dragId by remember { mutableStateOf<String?>(null) }
-    var dragOffset by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    var pendingSlot by remember { mutableStateOf<androidx.compose.ui.unit.IntOffset?>(null) }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    var dragKey by remember { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var hoverKey by remember { mutableStateOf<String?>(null) }
+    var hoverZone by remember { mutableStateOf(0) } // 1 = stack onto it, 2 = place before it, 3 = place after it
 
-    fun setSort(m: String) { sortMode = m; Store.sortMode = m }
-    fun startRearranging() {
-        val ids = sorted.map { it.id }
-        order = ids + order.filter { it !in ids }
-        Store.bookOrder = order
-        setSort("custom")
+    /** Finger moved while holding an item: it follows the finger, and whatever it is over lights up. */
+    fun dragBy(e: Entry, delta: Offset) {
         flippedId = null
-        reordering = true
-    }
-    /** Finger moved while holding a tile: follow it, and swap places whenever it crosses another tile. */
-    fun dragBy(book: Book, delta: androidx.compose.ui.geometry.Offset) {
-        if (sortMode != "custom") {
-            val ids = sorted.map { it.id }
-            order = ids + order.filter { it !in ids }
-            Store.bookOrder = order
-            setSort("custom")
-        }
-        flippedId = null
-        dragId = book.id
+        dragKey = e.id
         dragOffset += delta
-        val infos = gridState.layoutInfo.visibleItemsInfo
-        val me = infos.firstOrNull { it.key == book.id } ?: return
-        pendingSlot?.let { if (me.offset != it) return else pendingSlot = null }
-        val cx = me.offset.x + me.size.width / 2f + dragOffset.x
-        val cy = me.offset.y + me.size.height / 2f + dragOffset.y
-        val target = infos.firstOrNull {
-            it.key != book.id && cx >= it.offset.x && cx <= it.offset.x + it.size.width && cy >= it.offset.y && cy <= it.offset.y + it.size.height
-        } ?: return
-        val ids = sorted.map { it.id }.toMutableList()
-        val from = ids.indexOf(book.id)
-        val to = ids.indexOf(target.key as? String)
-        if (from < 0 || to < 0) return
-        ids.removeAt(from); ids.add(to, book.id)
-        order = ids + order.filter { it !in ids }
-        Store.bookOrder = order
-        dragOffset += androidx.compose.ui.geometry.Offset((me.offset.x - target.offset.x).toFloat(), (me.offset.y - target.offset.y).toFloat())
-        pendingSlot = target.offset
+        var key: String? = null
+        var frac = 0.5f
+        if (grid) {
+            val infos = gridState.layoutInfo.visibleItemsInfo
+            val me = infos.firstOrNull { it.key == e.id }
+            if (me != null) {
+                val cx = me.offset.x + me.size.width / 2f + dragOffset.x
+                val cy = me.offset.y + me.size.height / 2f + dragOffset.y
+                val t = infos.firstOrNull { it.key != e.id && cx >= it.offset.x && cx < it.offset.x + it.size.width && cy >= it.offset.y && cy < it.offset.y + it.size.height }
+                if (t != null) { key = t.key as? String; frac = (cx - t.offset.x) / t.size.width }
+            }
+        } else {
+            val infos = listState.layoutInfo.visibleItemsInfo
+            val me = infos.firstOrNull { it.key == e.id }
+            if (me != null) {
+                val cy = me.offset + me.size / 2f + dragOffset.y
+                val t = infos.firstOrNull { it.key != e.id && cy >= it.offset && cy < it.offset + it.size }
+                if (t != null) { key = t.key as? String; frac = (cy - t.offset) / t.size }
+            }
+        }
+        val target = entries.firstOrNull { it.id == key }
+        hoverKey = target?.id
+        hoverZone = when {
+            target == null -> 0
+            e.book != null && frac >= 0.25f && frac <= 0.75f -> 1
+            frac < 0.5f -> 2
+            else -> 3
+        }
     }
 
-    fun move(book: Book, delta: Int) {
-        val ids = sorted.map { it.id }.toMutableList()
-        val i = ids.indexOf(book.id)
-        val j = i + delta
-        if (i < 0 || j !in ids.indices) return
-        ids.removeAt(i); ids.add(j, book.id)
+    fun endDrag(e: Entry, moved: Boolean) {
+        val hk = hoverKey
+        val hz = hoverZone
+        dragKey = null; dragOffset = Offset.Zero; hoverKey = null; hoverZone = 0
+        if (!moved || hk == null) return
+        val target = entries.firstOrNull { it.id == hk } ?: return
+        val dragged = e.book
+        if (hz == 1 && dragged != null) {
+            val ts = target.stack
+            val tb = target.book
+            if (ts != null) {
+                saveShelves(shelves.map { if (it.id == ts.id) it.copy(bookIds = it.bookIds + dragged.id) else it })
+            } else if (tb != null) {
+                val id = "st_" + System.currentTimeMillis().toString(36)
+                saveShelves(shelves + Shelf(id, suggestStackName(tb.title, dragged.title), listOf(tb.id, dragged.id)))
+                order = order.map { if (it == tb.id) id else it }.filter { it != dragged.id }
+                Store.bookOrder = order
+                renameId = id
+            }
+            return
+        }
+        // Placed between items: reorder (this switches the sort to "My order").
+        if (sortMode != "custom") { order = entries.map { it.id }; Store.bookOrder = order; setSort("custom") }
+        val ids = entries.map { it.id }.toMutableList()
+        ids.remove(e.id)
+        val ti = ids.indexOf(target.id)
+        if (ti < 0) return
+        ids.add(if (hz == 3) ti + 1 else ti, e.id)
         order = ids + order.filter { it !in ids }
         Store.bookOrder = order
+    }
+
+    fun ungroup(id: String) {
+        saveShelves(shelves.filter { it.id != id })
+        if (openStackId == id) openStackId = null
     }
 
     val iv by AppModel.indexVersion.collectAsState()
@@ -270,7 +314,7 @@ private fun LibraryScreen(
             title = { Text("Change artwork for…") },
             text = {
                 LazyColumn {
-                    items(sorted, key = { it.id }) { b ->
+                    items(visible, key = { it.id }) { b ->
                         ListItem(
                             modifier = Modifier.clickable { chooseArt = false; pickFor = b },
                             leadingContent = { Cover(b, b.title, 40.dp) },
@@ -283,6 +327,38 @@ private fun LibraryScreen(
         )
     }
     if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true })
+    shelves.firstOrNull { it.id == openStackId }?.let { st ->
+        val byId = visible.associateBy { it.id }
+        StackSheet(
+            stack = st, books = st.bookIds.mapNotNull { byId[it] }, progress = s.progress,
+            onDismiss = { openStackId = null },
+            onPlay = { b -> openStackId = null; AppModel.play(b); onOpenPlayer() },
+            onChange = { n -> saveShelves(shelves.map { if (it.id == n.id) n else it }) },
+            onRemove = { b ->
+                val left = st.bookIds.filter { it != b.id }
+                if (left.size < 2) ungroup(st.id) else saveShelves(shelves.map { if (it.id == st.id) it.copy(bookIds = left) else it })
+            },
+            onRename = { renameId = st.id },
+        )
+    }
+    renameId?.let { rid ->
+        val st = shelves.firstOrNull { it.id == rid }
+        if (st == null) renameId = null else {
+            var text by remember(rid) { mutableStateOf(st.name) }
+            AlertDialog(
+                onDismissRequest = { renameId = null },
+                title = { Text("Name this stack") },
+                text = { OutlinedTextField(text, { text = it }, singleLine = true) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        saveShelves(shelves.map { if (it.id == rid) it.copy(name = text.trim().ifEmpty { it.name }) else it })
+                        renameId = null
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { renameId = null }) { Text("Cancel") } },
+            )
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -290,9 +366,7 @@ private fun LibraryScreen(
                 title = { Text("Bookee") },
                 actions = {
                     if (tab == 0 && s.signedIn && s.books.isNotEmpty()) {
-                        if (reordering) {
-                            TextButton(onClick = { reordering = false }) { Text("Done") }
-                        } else {
+                        run {
                             IconButton(onClick = { grid = !grid; Store.libraryGrid = grid; flippedId = null }) {
                                 Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, if (grid) "List view" else "Tile view")
                             }
@@ -302,8 +376,6 @@ private fun LibraryScreen(
                                     DropdownMenuItem(text = { Text((if (sortMode == "recent") "✓ " else "") + "Recently played first") }, onClick = { sortMenu = false; setSort("recent") })
                                     DropdownMenuItem(text = { Text((if (sortMode == "title") "✓ " else "") + "Title A–Z") }, onClick = { sortMenu = false; setSort("title") })
                                     DropdownMenuItem(text = { Text((if (sortMode == "custom") "✓ " else "") + "My order") }, onClick = { sortMenu = false; setSort("custom") })
-                                    HorizontalDivider()
-                                    DropdownMenuItem(text = { Text("Rearrange…") }, onClick = { sortMenu = false; startRearranging() })
                                 }
                             }
                         }
@@ -328,7 +400,7 @@ private fun LibraryScreen(
             val noRoot = s.rootName == null
             if (s.signedIn && !noRoot && (s.books.isNotEmpty() || s.ebooks.isNotEmpty())) {
                 TabRow(selectedTabIndex = tab) {
-                    Tab(tab == 0, { onTab(0) }, text = { Text("Audiobooks (${sorted.size})") })
+                    Tab(tab == 0, { onTab(0) }, text = { Text("Audiobooks (${visible.size})") })
                     Tab(tab == 1, { onTab(1) }, text = { Text("Books (${sortedEbooks.size})") })
                 }
             }
@@ -349,7 +421,7 @@ private fun LibraryScreen(
                     OutlinedButton(onClick = { AppModel.refreshLibrary() }) { Text("Scan ${s.rootName}") }
                 }
                 tab == 0 && s.books.isEmpty() -> Centered { Text("No audiobooks in this folder.") }
-                tab == 0 && sorted.isEmpty() -> Centered {
+                tab == 0 && visible.isEmpty() -> Centered {
                     Text("All audiobooks are hidden.")
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onClick = onManage) { Text("Choose which books show") }
@@ -359,32 +431,48 @@ private fun LibraryScreen(
                     contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (p.hasMedia) 190.dp else 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    gridItems(sorted, key = { it.id }) { book ->
-                        BookTile(
-                            book, s.progress[book.id],
-                            flipped = flippedId == book.id && !reordering,
-                            reordering = reordering,
-                            first = sorted.first().id == book.id, last = sorted.last().id == book.id,
-                            onFlip = { flippedId = if (flippedId == book.id) null else book.id },
-                            onMove = { d -> move(book, d) },
-                            dragging = dragId == book.id, dragOffset = if (dragId == book.id) dragOffset else androidx.compose.ui.geometry.Offset.Zero,
-                            onPlay = { AppModel.play(book); onOpenPlayer() },
-                            onDrag = { d -> dragBy(book, d) },
-                            onDragEnd = { dragId = null; dragOffset = androidx.compose.ui.geometry.Offset.Zero; pendingSlot = null },
-                        )
+                    gridItems(entries, key = { it.id }) { e ->
+                        val isDrag = dragKey == e.id
+                        val off = if (isDrag) dragOffset else Offset.Zero
+                        val hint = if (hoverKey == e.id) hoverZone else 0
+                        val bk = e.book
+                        if (bk != null) {
+                            BookTile(
+                                bk, s.progress[bk.id], flipped = flippedId == e.id, dragging = isDrag, dragOffset = off, hint = hint,
+                                onFlip = { flippedId = if (flippedId == e.id) null else e.id },
+                                onPlay = { AppModel.play(bk); onOpenPlayer() },
+                                onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                            )
+                        } else {
+                            StackTile(
+                                e, isDrag, off, hint, onOpen = { openStackId = e.id },
+                                onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                                onRename = { renameId = e.id }, onUngroup = { ungroup(e.id) },
+                            )
+                        }
                     }
                 }
-                tab == 0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
-                    items(sorted, key = { it.id }) { book ->
-                        if (reordering) {
-                            ReorderRow(book, sorted.first().id == book.id, sorted.last().id == book.id) { d -> move(book, d) }
-                        } else {
-                            BookRow(book, s.progress[book.id]) {
-                                AppModel.play(book)
-                                onOpenPlayer()
+                tab == 0 -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
+                    items(entries, key = { it.id }) { e ->
+                        val isDrag = dragKey == e.id
+                        val off = if (isDrag) dragOffset else Offset.Zero
+                        val hint = if (hoverKey == e.id) hoverZone else 0
+                        val bk = e.book
+                        Column {
+                            if (bk != null) {
+                                BookRow(
+                                    bk, s.progress[bk.id], isDrag, off, hint,
+                                    onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                                ) { AppModel.play(bk); onOpenPlayer() }
+                            } else {
+                                StackRow(
+                                    e, isDrag, off, hint, onOpen = { openStackId = e.id },
+                                    onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                                    onRename = { renameId = e.id }, onUngroup = { ungroup(e.id) },
+                                )
                             }
+                            HorizontalDivider()
                         }
-                        HorizontalDivider()
                     }
                 }
                 s.ebooks.isEmpty() -> Centered { Text("No ebooks in this folder.\nEPUB, PDF, MOBI/AZW3, FB2, CBZ/CBR, DOCX, TXT and more are supported.") }
@@ -715,31 +803,199 @@ private fun Centered(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-@Composable
-private fun ReorderRow(book: Book, first: Boolean, last: Boolean, onMove: (Int) -> Unit) {
-    ListItem(
-        leadingContent = { Cover(book, book.title, 56.dp) },
-        headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        trailingContent = {
-            Row {
-                IconButton(onClick = { onMove(-1) }, enabled = !first) { Icon(Icons.Filled.ArrowUpward, "Move up") }
-                IconButton(onClick = { onMove(1) }, enabled = !last) { Icon(Icons.Filled.ArrowDownward, "Move down") }
-            }
-        },
-    )
+private class Entry(val id: String, val title: String, val book: Book?, val stack: Shelf?, val books: List<Book>)
+
+/** "Harry Potter and the Order…" + "Harry Potter and the Chamber…" -> "Harry Potter". */
+private fun suggestStackName(a: String, b: String): String {
+    val common = a.split(' ').zip(b.split(' ')).takeWhile { it.first.equals(it.second, ignoreCase = true) }.map { it.first }.toMutableList()
+    val filler = setOf("and", "the", "of", "a", "an", "book", "season", "vol", "volume", "part", "-", ":")
+    while (common.isNotEmpty() && common.last().lowercase().trim(',', ':', '-') in filler) common.removeAt(common.lastIndex)
+    val name = common.joinToString(" ").trim(' ', ',', ':', '-')
+    return if (name.length >= 3) name else "New stack"
 }
 
-/** A book on the shelf. Tap the cover and it flips over to show the title and a Play / Resume button. */
+private fun statusText(book: Book, prog: Progress?): String = when {
+    prog == null || prog.unplayed -> "Not started"
+    prog.finished -> "Finished"
+    else -> "${(Store.bookStats(book, prog.fileIndex, prog.positionMs, null).fraction * 100).toInt()}% played"
+}
+
+/** Hold, then drag. [onEnd] gets true if the finger actually moved (a drag), false for a plain long press. */
+private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, onEnd: (Boolean) -> Unit): Modifier = composed {
+    val d by androidx.compose.runtime.rememberUpdatedState(onDrag)
+    val e by androidx.compose.runtime.rememberUpdatedState(onEnd)
+    pointerInput(key) {
+        var moved = 0f
+        detectDragGesturesAfterLongPress(
+            onDragStart = { moved = 0f },
+            onDrag = { change, amount -> change.consume(); moved += amount.getDistance(); d(Offset(amount.x, amount.y)) },
+            onDragEnd = { e(moved >= 12f) },
+            onDragCancel = { e(true) },
+        )
+    }
+}
+
+/** Highlights where a dragged item would land: a ring = stack onto this, a bar = place before/after. */
+private fun Modifier.dropHint(hint: Int, horizontal: Boolean, color: Color): Modifier =
+    if (hint == 0) this else drawWithContent {
+        drawContent()
+        val t = 4.dp.toPx()
+        when (hint) {
+            1 -> drawRoundRect(color, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
+            2 -> if (horizontal) drawRect(color, Offset(-9.dp.toPx(), 0f), androidx.compose.ui.geometry.Size(t, size.height)) else drawRect(color, Offset(0f, 0f), androidx.compose.ui.geometry.Size(size.width, t))
+            3 -> if (horizontal) drawRect(color, Offset(size.width + 5.dp.toPx(), 0f), androidx.compose.ui.geometry.Size(t, size.height)) else drawRect(color, Offset(0f, size.height - t), androidx.compose.ui.geometry.Size(size.width, t))
+        }
+    }
+
+@Composable
+private fun CoverFill(book: Book, modifier: Modifier = Modifier) {
+    val ctx = LocalContext.current
+    val version by Covers.version.collectAsState()
+    val bmp by produceState<Bitmap?>(null, book.id, version) { value = Covers.bitmap(ctx, book) }
+    Box(modifier.background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+        val b = bmp
+        if (b != null) Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+/** The 2x2 collage that stands for a stack. */
+@Composable
+private fun StackIcon(books: List<Book>, modifier: Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        for (r in 0..1) {
+            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (c in 0..1) {
+                    val b = books.getOrNull(r * 2 + c)
+                    if (b != null) CoverFill(b, Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(4.dp)))
+                    else Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StackTile(
+    e: Entry, dragging: Boolean, dragOffset: Offset, hint: Int,
+    onOpen: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit, onRename: () -> Unit, onUngroup: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, true, accent)
+            .longPressDrag(e.id, onDrag) { moved -> if (!moved) menu = true; onDragEnd(moved) },
+    ) {
+        Column(
+            Modifier.graphicsLayer {
+                if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.07f; scaleY = 1.07f; alpha = 0.92f }
+            },
+        ) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f).shadow(6.dp, RoundedCornerShape(10.dp)).clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpen)) {
+                StackIcon(e.books, Modifier.fillMaxSize())
+                Text(
+                    "${e.books.size}", color = Color.White, style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                        .background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 6.dp))
+            Box {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Rename stack") }, onClick = { menu = false; onRename() })
+                    DropdownMenuItem(text = { Text("Ungroup") }, onClick = { menu = false; onUngroup() })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StackRow(
+    e: Entry, dragging: Boolean, dragOffset: Offset, hint: Int,
+    onOpen: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit, onRename: () -> Unit, onUngroup: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, false, accent).longPressDrag(e.id, onDrag) { moved -> onDragEnd(moved) }) {
+        ListItem(
+            modifier = Modifier.graphicsLayer {
+                if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; alpha = 0.92f }
+            }.clickable(onClick = onOpen),
+            leadingContent = { StackIcon(e.books, Modifier.size(56.dp)) },
+            headlineContent = { Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            supportingContent = { Text("${e.books.size} books") },
+            trailingContent = {
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Rename stack") }, onClick = { menu = false; onRename() })
+                        DropdownMenuItem(text = { Text("Ungroup") }, onClick = { menu = false; onUngroup() })
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** The books inside a stack, in series order. */
+@Composable
+private fun StackSheet(
+    stack: Shelf, books: List<Book>, progress: Map<String, Progress>,
+    onDismiss: () -> Unit, onPlay: (Book) -> Unit, onChange: (Shelf) -> Unit, onRemove: (Book) -> Unit, onRename: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(bottom = 24.dp)) {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stack.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = onRename) { Icon(Icons.Filled.Edit, "Rename stack") }
+            }
+            LazyColumn {
+                items(books, key = { it.id }) { b ->
+                    var menu by remember { mutableStateOf(false) }
+                    val i = stack.bookIds.indexOf(b.id)
+                    fun swap(delta: Int) {
+                        val ids = stack.bookIds.toMutableList()
+                        val j = i + delta
+                        if (i < 0 || j !in ids.indices) return
+                        val t = ids[i]; ids[i] = ids[j]; ids[j] = t
+                        onChange(stack.copy(bookIds = ids))
+                    }
+                    ListItem(
+                        modifier = Modifier.clickable { onPlay(b) },
+                        leadingContent = { Cover(b, b.title, 48.dp) },
+                        headlineContent = { Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(statusText(b, progress[b.id])) },
+                        trailingContent = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { swap(-1) }, enabled = i > 0) { Icon(Icons.Filled.ArrowUpward, "Move up") }
+                                IconButton(onClick = { swap(1) }, enabled = i in 0 until stack.bookIds.lastIndex) { Icon(Icons.Filled.ArrowDownward, "Move down") }
+                                Box {
+                                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                        DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(b) })
+                                        DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(b) })
+                                        DropdownMenuItem(text = { Text("Remove from stack") }, onClick = { menu = false; onRemove(b) })
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** A book on the shelf. Tap to flip it; hold and drag to reorder, or drop it on another book to stack them. */
 @Composable
 private fun BookTile(
-    book: Book, prog: Progress?, flipped: Boolean, reordering: Boolean, first: Boolean, last: Boolean,
-    dragging: Boolean, dragOffset: androidx.compose.ui.geometry.Offset,
-    onFlip: () -> Unit, onMove: (Int) -> Unit, onPlay: () -> Unit,
-    onDrag: (androidx.compose.ui.geometry.Offset) -> Unit, onDragEnd: () -> Unit,
+    book: Book, prog: Progress?, flipped: Boolean, dragging: Boolean, dragOffset: Offset, hint: Int,
+    onFlip: () -> Unit, onPlay: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit,
 ) {
-    val curDrag by androidx.compose.runtime.rememberUpdatedState(onDrag)
-    val curEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd)
-    var moved by remember { mutableStateOf(0f) }
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
     val bmp by produceState<Bitmap?>(null, book.id, version) { value = Covers.bitmap(ctx, book) }
@@ -758,106 +1014,83 @@ private fun BookTile(
     }
     var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
-    Column(
-        Modifier.zIndex(if (dragging) 1f else 0f).graphicsLayer {
-            if (dragging) {
-                translationX = dragOffset.x; translationY = dragOffset.y
-                scaleX = 1.07f; scaleY = 1.07f; alpha = 0.92f
-            }
-        },
+    val accent = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, true, accent)
+            .longPressDrag(book.id, onDrag) { moved -> if (!moved) menu = true; onDragEnd(moved) },
     ) {
-        Box(
-            Modifier.fillMaxWidth().aspectRatio(1f)
-                .pointerInput(book.id) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { moved = 0f },
-                        onDrag = { change, amount -> change.consume(); moved += amount.getDistance(); curDrag(androidx.compose.ui.geometry.Offset(amount.x, amount.y)) },
-                        // Held without moving: show the quick menu. Moved: it was a drag-to-reorder.
-                        onDragEnd = { if (moved < 12f) menu = true; curEnd() },
-                        onDragCancel = { curEnd() },
-                    )
-                }
-                .graphicsLayer { rotationY = rot; cameraDistance = 14f * density }
-                .shadow(6.dp, shape).clip(shape)
-                .background(MaterialTheme.colorScheme.secondaryContainer)
-                .clickable(enabled = !reordering, onClick = onFlip),
+        Column(
+            Modifier.graphicsLayer {
+                if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; scaleX = 1.07f; scaleY = 1.07f; alpha = 0.92f }
+            },
         ) {
-            if (rot <= 90f) {
-                val b = bmp
-                if (b != null) Image(b.asImageBitmap(), book.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
-                }
-                if (stats != null && !reordering) {
-                    Text(
-                        "${(stats.fraction * 100).toInt()}%",
-                        color = Color.White, style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
-                            .background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
-                if (reordering) {
-                    Row(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0x99000000)),
-                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { onMove(-1) }, enabled = !first) { Icon(Icons.Filled.ChevronLeft, "Move earlier", tint = Color.White) }
-                        IconButton(onClick = { onMove(1) }, enabled = !last) { Icon(Icons.Filled.ChevronRight, "Move later", tint = Color.White) }
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(1f)
+                    .graphicsLayer { rotationY = rot; cameraDistance = 14f * density }
+                    .shadow(6.dp, shape).clip(shape)
+                    .background(MaterialTheme.colorScheme.secondaryContainer)
+                    .clickable(onClick = onFlip),
+            ) {
+                if (rot <= 90f) {
+                    val b = bmp
+                    if (b != null) Image(b.asImageBitmap(), book.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(book.title.take(1).uppercase(), style = MaterialTheme.typography.headlineMedium)
                     }
-                }
-            } else {
-                val ink = MaterialTheme.colorScheme.onSecondaryContainer
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.padding(8.dp)) {
-                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(book.title, color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Text(status, color = ink, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Button(
-                                onClick = onPlay,
-                                modifier = Modifier.fillMaxWidth().height(36.dp),
-                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                                contentPadding = PaddingValues(0.dp),
-                            ) {
-                                Text(
-                                    if (started) "Resume" else if (prog?.finished == true) "Replay" else "Play",
-                                    color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, maxLines = 1, softWrap = false,
-                                )
-                            }
-                        }
-                        var backMenu by remember { mutableStateOf(false) }
-                        Box(Modifier.align(Alignment.TopEnd)) {
-                            IconButton(onClick = { backMenu = true }, modifier = Modifier.size(32.dp)) { Icon(Icons.Filled.MoreVert, "More", Modifier.size(20.dp), tint = ink) }
-                            DropdownMenu(expanded = backMenu, onDismissRequest = { backMenu = false }) {
-                                DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
-                                DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
-                                DropdownMenuItem(
-                                    text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
-                                    onClick = { menu = false; AppModel.togglePin(book) },
-                                )
+                    if (stats != null) {
+                        Text(
+                            "${(stats.fraction * 100).toInt()}%",
+                            color = Color.White, style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)
+                                .background(Color(0xB3000000), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                } else {
+                    val ink = MaterialTheme.colorScheme.onSecondaryContainer
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
+                        Box(Modifier.fillMaxSize().graphicsLayer { rotationY = 180f }.padding(8.dp)) {
+                            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(book.title, color = ink, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Text(status, color = ink, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Button(
+                                    onClick = onPlay,
+                                    modifier = Modifier.fillMaxWidth().height(36.dp),
+                                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    Text(
+                                        if (started) "Resume" else if (prog?.finished == true) "Replay" else "Play",
+                                        color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, maxLines = 1, softWrap = false,
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
-        }
-        // Hold a tile without dragging: quick actions.
-        Box {
-            DropdownMenu(expanded = menu && !flipped, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
-                DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
-                DropdownMenuItem(
-                    text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
-                    onClick = { menu = false; AppModel.togglePin(book) },
-                )
+            // Hold a tile without dragging: quick actions.
+            Box {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
+                    DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
+                    DropdownMenuItem(
+                        text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
+                        onClick = { menu = false; AppModel.togglePin(book) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
+private fun BookRow(
+    book: Book, prog: Progress?, dragging: Boolean, dragOffset: Offset, hint: Int,
+    onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit, onClick: () -> Unit,
+) {
+    val accent = MaterialTheme.colorScheme.primary
     val downloads by Offline.progress.collectAsState()
     val offline by Offline.done.collectAsState()
 
@@ -872,8 +1105,11 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
         book.files.size == 1 -> fmt(prog.positionMs)
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
+    Box(Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, false, accent).longPressDrag(book.id, onDrag) { moved -> onDragEnd(moved) }) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.graphicsLayer {
+            if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; alpha = 0.92f }
+        }.clickable(onClick = onClick),
         leadingContent = { Cover(book, book.title, 56.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -906,6 +1142,7 @@ private fun BookRow(book: Book, prog: Progress?, onClick: () -> Unit) {
             }
         },
     )
+    }
 }
 
 @Composable
@@ -939,6 +1176,14 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                         Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
+                }
+                var fx by remember { mutableStateOf(Store.systemAudioEffects) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Let system audio effects apply")
+                        Text("Lets Dolby / equalizer / spatial audio treat this like music instead of speech. Applies next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = fx, onCheckedChange = { fx = it; Store.systemAudioEffects = it })
                 }
                 var bg by remember { mutableStateOf(EbookStore.indexInBackground) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1011,6 +1256,8 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
     val p by AppModel.player.collectAsState()
     val s by AppModel.state.collectAsState()
     val c = AppModel.controller
+    var full by rememberSaveable { mutableStateOf(false) }
+    val fullOn = full && art != null
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf(false) }
@@ -1073,22 +1320,36 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
+    if (fullOn) {
+        // Full-page artwork behind the controls.
+        Image(art!!.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+    }
     Scaffold(
+        containerColor = if (fullOn) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {},
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    if (art != null) {
+                        IconButton(onClick = { full = !full }) {
+                            Icon(if (full) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, if (full) "Show artwork as a card" else "Artwork full screen")
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
             )
         },
     ) { pad ->
         Column(
             Modifier.padding(pad).padding(horizontal = 18.dp).fillMaxSize(),
-            verticalArrangement = Arrangement.Top,
+            verticalArrangement = if (fullOn) Arrangement.Center else Arrangement.Top,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // The cover takes whatever height is left after the controls, as large as it can be while staying square.
-            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            if (!fullOn) androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 val side = minOf(maxWidth, maxHeight)
                 Box(
                     Modifier.size(side).shadow(18.dp, RoundedCornerShape(22.dp)).clip(RoundedCornerShape(22.dp))
@@ -1175,6 +1436,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
             }
             Spacer(Modifier.height(12.dp))
         }
+    }
     }
 }
 
