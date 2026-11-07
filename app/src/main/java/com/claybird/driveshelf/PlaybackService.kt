@@ -18,6 +18,12 @@ import com.google.common.util.concurrent.SettableFuture
 import java.io.ByteArrayOutputStream
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.ChannelMixingAudioProcessor
+import androidx.media3.common.audio.ChannelMixingMatrix
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.cache.CacheDataSource
@@ -55,7 +61,18 @@ class PlaybackService : MediaLibraryService() {
             .setCacheWriteDataSinkFactory(null)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
-        player = ExoPlayer.Builder(this)
+        // Surround files (e.g. 5.1 Opus) are mixed down to stereo before they reach the phone's audio hardware,
+        // which avoids the glitchy multichannel path on phone speakers and earbuds.
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(if (Store.downmixStereo) arrayOf<AudioProcessor>(stereoMixer()) else emptyArray())
+                    .build()
+        }
+
+        player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -249,6 +266,20 @@ class PlaybackService : MediaLibraryService() {
         if (q.isEmpty()) return books.firstOrNull()
         return books.firstOrNull { it.title.lowercase().contains(q) }
             ?: books.firstOrNull { b -> q.split(' ').filter { it.length > 2 }.all { b.title.lowercase().contains(it) } }
+    }
+
+    /** Standard-ish downmixes to stereo. 6 channels are Android's 5.1 order: FL, FR, FC, LFE, BL, BR. */
+    private fun stereoMixer(): ChannelMixingAudioProcessor {
+        val m = ChannelMixingAudioProcessor()
+        m.putChannelMixingMatrix(ChannelMixingMatrix.create(1, 2))
+        m.putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2))
+        m.putChannelMixingMatrix(ChannelMixingMatrix(6, 2, floatArrayOf(0.6f, 0f, 0f, 0.6f, 0.5f, 0.5f, 0f, 0f, 0.4f, 0f, 0f, 0.4f)))
+        for (n in intArrayOf(3, 4, 5, 7, 8)) {
+            val c = FloatArray(n * 2)
+            for (i in 0 until n) c[i * 2 + (i % 2)] = 0.6f
+            m.putChannelMixingMatrix(ChannelMixingMatrix(n, 2, c))
+        }
+        return m
     }
 
     companion object {

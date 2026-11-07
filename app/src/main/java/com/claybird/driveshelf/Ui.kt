@@ -1177,6 +1177,14 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                     Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
                 }
+                var mix by remember { mutableStateOf(Store.downmixStereo) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Mix surround to stereo")
+                        Text("For 5.1 files (like surround Opus) on phone speakers or earbuds. Turn off for a surround system. Applies next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = mix, onCheckedChange = { mix = it; Store.downmixStereo = it })
+                }
                 var fx by remember { mutableStateOf(Store.systemAudioEffects) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {

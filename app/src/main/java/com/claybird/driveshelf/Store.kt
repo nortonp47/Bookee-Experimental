@@ -142,6 +142,11 @@ object Store {
             sp.edit().putString("shelves", a.toString()).apply()
         }
 
+    /** Mix 5.1 / surround files down to stereo (best for phone speakers and earbuds). */
+    var downmixStereo: Boolean
+        get() = sp.getBoolean("downmix", true)
+        set(v) { sp.edit().putBoolean("downmix", v).apply() }
+
     /** Lets Dolby / EQ / spatial audio treat playback as media instead of speech. */
     var systemAudioEffects: Boolean
         get() = sp.getBoolean("audio_fx", true)
