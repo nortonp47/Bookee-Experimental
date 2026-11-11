@@ -32,7 +32,7 @@ data class DiscoveryResult(
     val sizeBytes: Long? = null,
 )
 
-enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB }
+enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX }
 
 data class DiscoveryQuery(
     val text: String,
@@ -171,7 +171,7 @@ class ZLibraryProvider(
 class OpenLibraryProvider(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
 ) : DiscoveryProvider {
-    override val source = DiscoverySource.Z_LIBRARY
+    override val source = DiscoverySource.OPEN_LIBRARY
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         val url = HttpUrl.parse("https://openlibrary.org/search.json")!!.newBuilder()
@@ -212,7 +212,7 @@ class OpenLibraryProvider(
 class LibriVoxProvider(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
 ) : DiscoveryProvider {
-    override val source = DiscoverySource.AUDIOBOOK_BAY
+    override val source = DiscoverySource.LIBRIVOX
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         val url = HttpUrl.parse("https://librivox.org/api/feed/audiobooks")!!.newBuilder()
