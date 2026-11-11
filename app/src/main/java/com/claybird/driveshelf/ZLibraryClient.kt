@@ -174,7 +174,7 @@ class ZLibraryClient(
             val json = try { JSONObject(raw) } catch (e: Exception) {
                 throw IOException("Z-Library sent a non-JSON reply from ${domain.removePrefix("https://")}: ${raw.take(160)}")
             }
-            if (json.has("success") && !json.optBoolean("success")) {
+            if (json.has("success") && !isSuccess(json.opt("success"))) {
                 val detail = json.optString("message").ifBlank { json.optString("error") }
                 // Include the server's reply (never the request, so no credentials) to make failures diagnosable.
                 throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
@@ -190,6 +190,14 @@ class ZLibraryClient(
         if (id.isBlank() || key.isBlank()) throw IOException("Z-Library did not return valid session tokens.")
         prefs.edit().putString("remix_userid", id).putString("remix_userkey", key)
             .putString("display_name", user.optString("name")).apply()
+    }
+
+    /** Z-Library reports success as the number 1 (or 0), not a JSON boolean; org.json's optBoolean treats numbers as false. */
+    private fun isSuccess(value: Any?): Boolean = when (value) {
+        is Boolean -> value
+        is Number -> value.toInt() != 0
+        is String -> value == "1" || value.equals("true", ignoreCase = true)
+        else -> false
     }
 
     private fun profileName(json: JSONObject): String =
