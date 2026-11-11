@@ -177,3 +177,9 @@ class ZLibraryClient(
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     }
 }
+
+
+fun ZLibraryClient.asDiscoveryProvider(): DiscoveryProvider = object : DiscoveryProvider {
+    override val source: DiscoverySource = DiscoverySource.Z_LIBRARY
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = this@asDiscoveryProvider.search(query)
+}
