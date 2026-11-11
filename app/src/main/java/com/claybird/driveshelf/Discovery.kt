@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.IOException
@@ -140,9 +141,26 @@ class ZLibraryProvider(
         adapterToken?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Authorization", "Bearer $it") }
         client.newCall(requestBuilder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Z-Library adapter returned HTTP ${response.code()}.")
-            // JSON mapping is intentionally deferred until the companion adapter response
-            // schema is finalized; never guess at upstream wrapper response fields.
-            throw IOException("Z-Library adapter is reachable, but its response mapping has not been configured.")
+            val payload = JSONObject(response.body()?.string().orEmpty())
+            val items = payload.optJSONArray("items") ?: payload.optJSONArray("books")
+                ?: return@withContext emptyList()
+            (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val title = item.optString("title").trim()
+                if (title.isBlank()) return@mapNotNull null
+                DiscoveryResult(
+                    id = "zlibrary:${item.optString("id").ifBlank { title }}",
+                    source = source,
+                    title = title,
+                    author = item.optString("author").takeIf { it.isNotBlank() },
+                    description = item.optString("description").takeIf { it.isNotBlank() },
+                    coverUrl = item.optString("coverUrl").takeIf { it.isNotBlank() },
+                    detailUrl = item.optString("detailUrl").takeIf { it.isNotBlank() },
+                    format = item.optString("format").takeIf { it.isNotBlank() },
+                    language = item.optString("language").takeIf { it.isNotBlank() },
+                    publishedAt = item.optString("publishedAt").takeIf { it.isNotBlank() },
+                )
+            }
         }
     }
 }
