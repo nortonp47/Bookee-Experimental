@@ -110,7 +110,7 @@ class ZLibraryClient(
             result.author?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
             fileInfo.optString("extension").takeIf { it.isNotBlank() }?.let { append(".$it") }
         }
-        val safeName = rawName.replace(Regex("[\\\\/:*?\\"<>|]"), "_").take(180)
+        val safeName = rawName.map { ch -> if (ch in """\/:*?"<>|""") '_' else ch }.joinToString("").take(180)
         val url = downloadUrl.toHttpUrlOrNull() ?: throw IOException("Invalid download URL.")
         val request = Request.Builder().url(url).get()
             .header("User-Agent", USER_AGENT)
