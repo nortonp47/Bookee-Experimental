@@ -289,3 +289,45 @@ class InternetArchiveProvider(
         }
     }
 }
+
+
+/** Project Gutenberg's public-domain ebook catalog, via the community Gutendex API. */
+class GutendexProvider(
+    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+) : DiscoveryProvider {
+    override val source = DiscoverySource.OPEN_LIBRARY
+
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        val url = "https://gutendex.com/books/".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("search", query.text)
+            .addQueryParameter("page", query.page.toString())
+            .build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Project Gutenberg catalog returned HTTP " + response.code + ".")
+            val root = JSONObject(response.body?.string().orEmpty())
+            val items = root.optJSONArray("results") ?: return@withContext emptyList()
+            (0 until items.length()).mapNotNull { index ->
+                val item = items.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optInt("id", 0)
+                val title = item.optString("title").trim()
+                if (id <= 0 || title.isBlank()) return@mapNotNull null
+                val authors = item.optJSONArray("authors")
+                val author = authors?.optJSONObject(0)?.optString("name")?.takeIf { it.isNotBlank() }
+                val languages = item.optJSONArray("languages")
+                DiscoveryResult(
+                    id = "gutenberg:" + id,
+                    source = source,
+                    title = title,
+                    author = author,
+                    description = item.optJSONArray("subjects")?.let { subjects ->
+                        (0 until minOf(subjects.length(), 3)).joinToString(", ") { subjects.optString(it) }
+                    },
+                    detailUrl = "https://www.gutenberg.org/ebooks/" + id,
+                    format = "Public-domain ebook",
+                    language = languages?.optString(0),
+                )
+            }
+        }
+    }
+}
