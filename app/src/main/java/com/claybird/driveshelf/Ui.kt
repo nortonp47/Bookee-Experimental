@@ -3,6 +3,9 @@
 package com.claybird.driveshelf
 
 import android.graphics.Bitmap
+import android.webkit.CookieManager
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.scrollBy
@@ -123,6 +126,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1264,6 +1269,14 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
     var zLibraryHost by remember { mutableStateOf(discoveryPrefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN) }
     var zLibraryDomainError by remember { mutableStateOf<String?>(null) }
+    val zLibrary = remember(zLibraryHost) { ZLibraryClient(context.applicationContext, zLibraryHost) }
+    val settingsScope = rememberCoroutineScope()
+    var showZLogin by remember { mutableStateOf(false) }
+    var zEmail by remember { mutableStateOf("") }
+    var zPassword by remember { mutableStateOf("") }
+    var zBusy by remember { mutableStateOf(false) }
+    var zMessage by remember { mutableStateOf<String?>(null) }
+    var showAbbLogin by remember { mutableStateOf(false) }
     var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true))) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1290,8 +1303,17 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                 }
                 Text("Choose which catalogs appear in unified search.", style = MaterialTheme.typography.bodySmall)
+                Text("Connected accounts", style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("Z-Library"); Text(if (zLibrary.isLoggedIn) "Connected" else "Not connected", style = MaterialTheme.typography.bodySmall) }
+                    TextButton(onClick = { showZLogin = true }) { Text(if (zLibrary.isLoggedIn) "Account" else "Sign in") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) { Text("AudiobookBay"); Text("Main site account", style = MaterialTheme.typography.bodySmall) }
+                    TextButton(onClick = { showAbbLogin = true }) { Text("Sign in") }
+                }
                 OutlinedTextField(value = zLibraryHost, onValueChange = { zLibraryHost = it; zLibraryDomainError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Z-Library domain") }, supportingText = { Text(zLibraryDomainError ?: "Used for Z-Library login, search, and book pages.") }, isError = zLibraryDomainError != null)
-                OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
+                OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay website") })
                 Text("Back")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 15, 30).forEach { v ->
@@ -1348,6 +1370,36 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
             }
         },
     )
+    if (showZLogin) {
+        AlertDialog(onDismissRequest = { if (!zBusy) showZLogin = false }, title = { Text("Connect Z-Library") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = zEmail, onValueChange = { zEmail = it }, label = { Text("Email") }, singleLine = true)
+                OutlinedTextField(value = zPassword, onValueChange = { zPassword = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                zMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (zBusy) CircularProgressIndicator()
+            } },
+            confirmButton = { TextButton(enabled = !zBusy && zEmail.isNotBlank() && zPassword.isNotBlank(), onClick = {
+                zBusy = true; zMessage = null
+                settingsScope.launch { runCatching { zLibrary.login(zEmail.trim(), zPassword) }
+                    .onSuccess { zPassword = ""; showZLogin = false }
+                    .onFailure { zMessage = it.message ?: "Sign-in failed." }; zBusy = false }
+            }) { Text("Sign in") } },
+            dismissButton = { TextButton(onClick = { showZLogin = false }, enabled = !zBusy) { Text("Cancel") } })
+    }
+    if (showAbbLogin) {
+        AlertDialog(onDismissRequest = { showAbbLogin = false }, title = { Text("AudiobookBay sign-in") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Sign in to the main AudiobookBay site. The community forum uses a separate account.")
+                AndroidView(factory = { ctx -> WebView(ctx).apply {
+                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                    CookieManager.getInstance().setAcceptCookie(true); webViewClient = WebViewClient()
+                    loadUrl(abbHost.trimEnd('/') + "/member/login.php?r=%2F")
+                } }, modifier = Modifier.fillMaxWidth().height(440.dp))
+            } },
+            confirmButton = { TextButton(onClick = { CookieManager.getInstance().flush(); showAbbLogin = false }) { Text("Done") } },
+            dismissButton = { TextButton(onClick = { showAbbLogin = false }) { Text("Close") } })
+    }
+
 }
 
 @Composable
