@@ -1,5 +1,7 @@
 package com.claybird.driveshelf
 
+import android.webkit.CookieManager
+
 import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -95,7 +97,9 @@ class AudiobookBayProvider(
     }
 
     private fun getHtml(url: String): String {
-        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Accept", "text/html").build()
+        val requestBuilder = Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Accept", "text/html")
+        CookieManager.getInstance().getCookie(baseUrl)?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Cookie", it) }
+        val request = requestBuilder.build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
                 if (response.code == 403 || response.code == 429 || response.code == 503) {
