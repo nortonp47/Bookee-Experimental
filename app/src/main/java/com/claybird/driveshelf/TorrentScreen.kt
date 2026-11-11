@@ -22,6 +22,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -76,6 +81,11 @@ fun TorrentScreen(onBack: () -> Unit) {
             delay(1000)
         }
     }
+
+    var filesFor by remember { mutableStateOf<TorrentEngine.DownloadSnapshot?>(null) }
+    var fileList by remember { mutableStateOf<List<TorrentEngine.FileEntry>>(emptyList()) }
+    var chosen by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    var removeFor by remember { mutableStateOf<TorrentEngine.DownloadSnapshot?>(null) }
 
     fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
         val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
@@ -156,6 +166,62 @@ fun TorrentScreen(onBack: () -> Unit) {
         }
     }
 
+    filesFor?.let { target ->
+        AlertDialog(
+            onDismissRequest = { filesFor = null },
+            title = { Text("Choose files") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { chosen = fileList.map { it.index }.toSet() }) { Text("All") }
+                        TextButton(onClick = { chosen = emptySet() }) { Text("None") }
+                    }
+                    fileList.forEach { file ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = file.index in chosen,
+                                onCheckedChange = { on -> chosen = if (on) chosen + file.index else chosen - file.index },
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(file.path.substringAfterLast('/'), style = MaterialTheme.typography.bodyMedium)
+                                Text(formatBytes(file.size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val selection = chosen
+                    filesFor = null
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { TorrentEngine.setSelectedFiles(target.id, selection) }
+                        message = if (ok) "Downloading ${selection.size} of ${fileList.size} files." else "Could not change the file selection."
+                    }
+                }, enabled = chosen.isNotEmpty()) { Text("Download selected") }
+            },
+            dismissButton = { TextButton(onClick = { filesFor = null }) { Text("Cancel") } },
+        )
+    }
+
+    removeFor?.let { target ->
+        AlertDialog(
+            onDismissRequest = { removeFor = null },
+            title = { Text("Stop and remove?") },
+            text = { Text("${target.name} will be stopped and its downloaded data deleted from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removeFor = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { TorrentEngine.removeTorrentAndData(target.id) }
+                        message = "Torrent removed."
+                    }
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removeFor = null }) { Text("Cancel") } },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -192,10 +258,10 @@ fun TorrentScreen(onBack: () -> Unit) {
                 Text("Choose .torrent file")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(onClick = { sendService(TorrentDownloadService.ACTION_PAUSE) }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { TorrentEngine.pauseAll() } }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Pause, null); Text(" Pause")
                 }
-                OutlinedButton(onClick = { sendService(TorrentDownloadService.ACTION_RESUME) }, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { TorrentEngine.resumeAll() } }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.PlayArrow, null); Text(" Resume")
                 }
             }
@@ -217,6 +283,39 @@ fun TorrentScreen(onBack: () -> Unit) {
                                 Text(String.format(Locale.getDefault(), "%.1f%%", download.progress * 100f), style = MaterialTheme.typography.labelMedium)
                             }
                             LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch(Dispatchers.IO) {
+                                            if (download.isPaused) TorrentEngine.resumeTorrent(download.id) else TorrentEngine.pauseTorrent(download.id)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(if (download.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, null)
+                                    Text(if (download.isPaused) " Resume" else " Pause")
+                                }
+                                OutlinedButton(
+                                    enabled = download.hasMetadata,
+                                    onClick = {
+                                        scope.launch {
+                                            val files = withContext(Dispatchers.IO) { TorrentEngine.listFiles(download.id) }
+                                            if (files == null) {
+                                                message = "File list is not available yet. Wait for the torrent metadata."
+                                            } else {
+                                                fileList = files
+                                                chosen = files.filter { it.selected }.map { it.index }.toSet()
+                                                filesFor = download
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) { Text("Files") }
+                                OutlinedButton(onClick = { removeFor = download }, modifier = Modifier.weight(1f)) {
+                                    Icon(Icons.Filled.Delete, null)
+                                    Text(" Stop")
+                                }
+                            }
                             Text("${formatBytes(download.downloadedBytes)} / ${if (download.totalBytes > 0L) formatBytes(download.totalBytes) else "Size unknown"}", style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("↓ ${formatRate(download.downloadRate)}", style = MaterialTheme.typography.labelSmall)

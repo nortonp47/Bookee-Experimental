@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONObject
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
@@ -42,7 +43,10 @@ object TorrentEngine {
         val status: String,
         val isPaused: Boolean,
         val isComplete: Boolean,
+        val hasMetadata: Boolean = false,
     )
+
+    data class FileEntry(val index: Int, val path: String, val size: Long, val selected: Boolean)
 
     fun snapshots(): List<DownloadSnapshot> {
         val manager = session ?: return emptyList()
@@ -79,6 +83,7 @@ object TorrentEngine {
                         },
                         isPaused = paused,
                         isComplete = complete,
+                        hasMetadata = runCatching { handle.torrentFile() != null }.getOrDefault(false),
                     )
                 }.getOrNull()
             }.sortedWith(compareBy<DownloadSnapshot> { it.isComplete }.thenBy { it.name.lowercase() })
@@ -207,12 +212,88 @@ object TorrentEngine {
         if (torrentFile.absolutePath != metadataCopy.absolutePath) torrentFile.delete()
     }
 
+    private fun allHandles(): List<TorrentHandle> {
+        val manager = session ?: return emptyList()
+        return runCatching {
+            val handles = manager.swig().get_torrents()
+            (0 until handles.size).map { TorrentHandle(handles.get(it)) }
+        }.getOrDefault(emptyList())
+    }
+
     fun pauseAll() {
-        session?.pause()
+        allHandles().forEach { runCatching { it.pause() } }
     }
 
     fun resumeAll() {
-        session?.resume()
+        allHandles().forEach { runCatching { it.resume() } }
+    }
+
+    fun resumeTorrent(id: String): Boolean {
+        val handle = findHandle(id) ?: return false
+        return runCatching { handle.resume(); true }.getOrDefault(false)
+    }
+
+    // --- File selection ------------------------------------------------------------------------
+
+    private fun selectionPrefs() = appContext?.getSharedPreferences("torrent_selection", Context.MODE_PRIVATE)
+    private val appliedSelections = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** Files in the torrent, or null while the magnet's metadata has not arrived yet. */
+    fun listFiles(id: String): List<FileEntry>? {
+        val handle = findHandle(id) ?: return null
+        return runCatching {
+            val info = handle.torrentFile() ?: return@runCatching null
+            val files = info.files()
+            val priorities = handle.filePriorities()
+            (0 until info.numFiles()).map { i ->
+                FileEntry(i, files.filePath(i), files.fileSize(i), priorities.getOrNull(i) != Priority.IGNORE)
+            }
+        }.getOrNull()
+    }
+
+    /** Downloads only the chosen file indices; the choice is saved so it survives a restart. */
+    fun setSelectedFiles(id: String, selected: Set<Int>): Boolean {
+        val key = id.lowercase()
+        val handle = findHandle(key) ?: return false
+        val ok = runCatching {
+            val count = handle.torrentFile()?.numFiles() ?: return false
+            val priorities = Array(count) { if (it in selected) Priority.DEFAULT else Priority.IGNORE }
+            handle.prioritizeFiles(priorities)
+            true
+        }.getOrDefault(false)
+        if (ok) {
+            selectionPrefs()?.edit()?.putString(key, org.json.JSONArray(selected.sorted()).toString())?.apply()
+            appliedSelections.add(key)
+        }
+        return ok
+    }
+
+    /** Re-applies saved file choices once a restored torrent has its metadata; call periodically. */
+    fun applySavedSelections() {
+        val prefs = selectionPrefs() ?: return
+        prefs.all.forEach { (id, raw) ->
+            if (id in appliedSelections) return@forEach
+            val chosen = runCatching {
+                val array = org.json.JSONArray(raw as String)
+                (0 until array.length()).map { array.getInt(it) }.toSet()
+            }.getOrNull() ?: return@forEach
+            setSelectedFiles(id, chosen)
+        }
+    }
+
+    /** Stops the torrent and deletes its downloaded data. */
+    fun removeTorrentAndData(id: String): Boolean {
+        val key = id.lowercase()
+        val folder = folderForTorrent(key)
+        selectionPrefs()?.edit()?.remove(key)?.apply()
+        appliedSelections.remove(key)
+        torrentFolders.remove(key)
+        forgetEntry(key)
+        val manager = session
+        val handle = findHandle(key)
+        if (manager != null && handle != null) runCatching { manager.remove(handle) }
+        folder?.let { runCatching { it.deleteRecursively() } }
+        return true
     }
 
     private fun findHandle(id: String): TorrentHandle? {
@@ -257,6 +338,7 @@ object TorrentEngine {
             val manager = session ?: return
             session = null
             torrentFolders.clear()
+            appliedSelections.clear()
             manager.removeListener(alerts)
             manager.stop()
         }
