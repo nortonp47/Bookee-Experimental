@@ -31,7 +31,7 @@ data class DiscoveryResult(
     val sizeBytes: Long? = null,
 )
 
-enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE }
+enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE, GUTENBERG }
 
 data class DiscoveryQuery(
     val text: String,
@@ -295,7 +295,7 @@ class InternetArchiveProvider(
 class GutendexProvider(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
 ) : DiscoveryProvider {
-    override val source = DiscoverySource.OPEN_LIBRARY
+    override val source = DiscoverySource.GUTENBERG
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         val url = "https://gutendex.com/books/".toHttpUrlOrNull()!!.newBuilder()
