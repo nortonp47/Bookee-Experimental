@@ -397,8 +397,6 @@ object EbookFiles {
         return c.takeIf { it.exists() && it.length() > 0 }
     }
 
-    fun isPinned(ctx: Context, b: Ebook) = File(pinDir(ctx), fileName(b)).exists()
-
     /** Returns the local file, downloading it first if needed. */
     fun get(ctx: Context, b: Ebook, onProgress: (Long, Long) -> Unit = { _, _ -> }): File {
         existing(ctx, b)?.let { it.setLastModified(System.currentTimeMillis()); return it }

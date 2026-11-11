@@ -1,8 +1,6 @@
 package com.claybird.driveshelf
 
 import android.webkit.CookieManager
-
-import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -11,6 +9,7 @@ import okhttp3.Request
 import org.jsoup.Jsoup
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.Base64
 import java.util.concurrent.TimeUnit
 
 /**

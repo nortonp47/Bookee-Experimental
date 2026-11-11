@@ -9,7 +9,6 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 
 class TorrentDownloadService : Service() {
     companion object {
@@ -69,6 +69,7 @@ class TorrentDownloadService : Service() {
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
                 val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder)
+                TorrentEngine.removeTorrent(torrent.id)
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
                 )

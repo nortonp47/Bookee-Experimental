@@ -12,7 +12,6 @@ import org.jsoup.nodes.TextNode
 import org.jsoup.nodes.XmlDeclaration
 import org.jsoup.parser.Parser
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
