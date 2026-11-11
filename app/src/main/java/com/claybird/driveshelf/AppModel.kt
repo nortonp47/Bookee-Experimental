@@ -117,6 +117,10 @@ object AppModel {
                 val p = Store.progress()
                 val b = activeBookmarks()
                 val h = Store.hiddenIds()
+                val pins = Store.pinned()
+                Store.finishPrompts().filter { it !in pins }.forEach { Store.removeFinishPrompt(it) }
+                val fp = Store.finishPrompts()
+                if (fp != finishPrompts.value) finishPrompts.value = fp
                 if (p != s.progress || b != s.bookmarks || h != s.hidden) state.value = s.copy(progress = p, bookmarks = b, hidden = h)
             }
         }
@@ -230,7 +234,14 @@ object AppModel {
         return state.value.books.firstOrNull { it.id == id }
     }
 
-    fun markFinished(book: Book) = markProgress(book) { Progress(book.id, book.files.lastIndex, 0L, System.currentTimeMillis(), true) }
+    /** Books whose offline copy we should ask about removing (they were just finished). */
+    val finishPrompts = MutableStateFlow<List<String>>(emptyList())
+
+    fun markFinished(book: Book) {
+        markProgress(book) { Progress(book.id, book.files.lastIndex, 0L, System.currentTimeMillis(), true) }
+        Offline.onFinished(appCtx, book.id)
+        finishPrompts.value = Store.finishPrompts()
+    }
 
     fun markUnplayed(book: Book) = markProgress(book) { Progress(book.id, 0, 0L, System.currentTimeMillis(), false) }
 

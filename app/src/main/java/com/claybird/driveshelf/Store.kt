@@ -127,6 +127,24 @@ object Store {
         get() = runCatching { JSONArray(sp.getString("book_order", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }.getOrDefault(emptyList())
         set(v) { sp.edit().putString("book_order", JSONArray(v).toString()).apply() }
 
+    /** What to do with a book's offline copy when it is finished: ask | always | never. */
+    var finishedOffline: String
+        get() = sp.getString("finished_offline", "ask") ?: "ask"
+        set(v) { sp.edit().putString("finished_offline", v).apply() }
+
+    @Synchronized
+    fun finishPrompts(): List<String> = (sp.getStringSet("finish_prompts", emptySet()) ?: emptySet()).toList().sorted()
+
+    @Synchronized
+    fun addFinishPrompt(id: String) {
+        sp.edit().putStringSet("finish_prompts", (finishPrompts() + id).toSet()).apply()
+    }
+
+    @Synchronized
+    fun removeFinishPrompt(id: String) {
+        sp.edit().putStringSet("finish_prompts", finishPrompts().filter { it != id }.toSet()).apply()
+    }
+
     var shelves: List<Shelf>
         get() = runCatching {
             JSONArray(sp.getString("shelves", "[]")).let { a ->

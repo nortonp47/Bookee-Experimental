@@ -146,6 +146,7 @@ class PlaybackService : MediaLibraryService() {
         val done = finished || player.playbackState == Player.STATE_ENDED
         val pos = if (done) 0L else player.currentPosition.coerceAtLeast(0L)
         Store.saveProgress(Progress(parts[0], idx, pos, System.currentTimeMillis(), done))
+        if (done) Offline.onFinished(this, parts[0])
     }
 
     private fun syncSoon() {

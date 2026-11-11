@@ -136,6 +136,10 @@ fun App(onSignIn: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Ebook?>(null) }
     BackHandler(enabled = screen != "library") { screen = "library" }
+    val prompts by AppModel.finishPrompts.collectAsState()
+    val appState by AppModel.state.collectAsState()
+    val promptBook = prompts.firstNotNullOfOrNull { id -> appState.books.firstOrNull { it.id == id } }
+    if (promptBook != null) FinishedOfflineDialog(promptBook)
     when (screen) {
         "reader" -> reading?.let { ReaderScreen(it, onBack = { screen = "library"; AppModel.refreshEbookState() }) }
         "player" -> PlayerScreen(onBack = { screen = "library" })
@@ -151,6 +155,35 @@ fun App(onSignIn: () -> Unit) {
             onOpenBook = { reading = it; screen = "reader" },
         )
     }
+}
+
+/** Shown after a book with an offline copy is finished: offer to free the space. */
+@Composable
+private fun FinishedOfflineDialog(book: Book) {
+    val ctx = LocalContext.current
+    var rememberChoice by remember { mutableStateOf(false) }
+    fun answer(remove: Boolean, save: Boolean) {
+        if (save) Store.finishedOffline = if (remove) "always" else "never"
+        if (remove) Offline.unpin(ctx, book)
+        Store.removeFinishPrompt(book.id)
+        AppModel.finishPrompts.value = Store.finishPrompts()
+    }
+    AlertDialog(
+        onDismissRequest = { answer(false, false) },
+        title = { Text("Finished “${book.title}”") },
+        text = {
+            Column {
+                Text("Remove the offline copy to free up space on your phone?")
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberChoice = !rememberChoice }) {
+                    Checkbox(checked = rememberChoice, onCheckedChange = { rememberChoice = it })
+                    Text("Do this automatically from now on")
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { answer(true, rememberChoice) }) { Text("Remove") } },
+        dismissButton = { TextButton(onClick = { answer(false, rememberChoice) }) { Text("Keep") } },
+    )
 }
 
 @Composable
@@ -1254,6 +1287,13 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                         Text("For 5.1 files (like surround Opus) on phone speakers or earbuds. Turn off for a surround system. Applies next time the app starts.", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = mix, onCheckedChange = { mix = it; Store.downmixStereo = it })
+                }
+                var fin by remember { mutableStateOf(Store.finishedOffline) }
+                Text("When a book finishes, its offline copy:")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("ask" to "Ask me", "always" to "Remove", "never" to "Keep").forEach { (k, label) ->
+                        FilterChip(selected = fin == k, onClick = { fin = k; Store.finishedOffline = k }, label = { Text(label) })
+                    }
                 }
                 var fx by remember { mutableStateOf(Store.systemAudioEffects) }
                 Row(verticalAlignment = Alignment.CenterVertically) {

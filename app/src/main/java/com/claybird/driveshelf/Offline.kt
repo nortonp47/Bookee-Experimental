@@ -85,6 +85,16 @@ object Offline {
         }
     }
 
+    /** A book was played to the end or marked finished: remove its offline copy, or queue the question for the app to ask. */
+    fun onFinished(ctx: Context, bookId: String) {
+        if (bookId !in Store.pinned()) return
+        when (Store.finishedOffline) {
+            "always" -> Store.library().firstOrNull { it.id == bookId }?.let { b -> Thread { unpin(ctx.applicationContext, b) }.start() }
+            "never" -> {}
+            else -> Store.addFinishPrompt(bookId)
+        }
+    }
+
     fun unpin(ctx: Context, book: Book) {
         Store.setPinned(book.id, false)
         jobs.remove(book.id)?.cancel()
