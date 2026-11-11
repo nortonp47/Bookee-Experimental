@@ -78,6 +78,22 @@ fun TorrentScreen(onBack: () -> Unit) {
         }
     }
 
+    fun startAfterDriveAuthorization(action: String, extraName: String? = null, extraValue: String? = null) {
+        if (Store.rootId.isNullOrBlank()) {
+            message = "Choose your Google Drive library folder before starting automatic downloads."
+            return
+        }
+        val request = AppModel.requestWriteAccess
+        if (request == null) {
+            message = "Drive authorization is unavailable. Reopen Bookee and try again."
+            return
+        }
+        request { granted ->
+            if (granted) sendService(action, extraName, extraValue)
+            else message = "Drive write access was not granted. No download was started."
+        }
+    }
+
     fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
         val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
         if (extraName != null && extraValue != null) intent.putExtra(extraName, extraValue)
@@ -103,7 +119,7 @@ fun TorrentScreen(onBack: () -> Unit) {
                     }
                 }
                 result.fold(
-                    onSuccess = { file -> sendService(TorrentDownloadService.ACTION_START_FILE, TorrentDownloadService.EXTRA_FILE, file.absolutePath); message = "Torrent file added to Bookee." },
+                    onSuccess = { file -> startAfterDriveAuthorization(TorrentDownloadService.ACTION_START_FILE, TorrentDownloadService.EXTRA_FILE, file.absolutePath); message = "Adding torrent to Bookee…" },
                     onFailure = { message = it.message ?: "Could not read torrent file." },
                 )
                 busy = false
@@ -163,7 +179,7 @@ fun TorrentScreen(onBack: () -> Unit) {
             )
             Button(
                 onClick = {
-                    sendService(TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, magnet.trim())
+                    startAfterDriveAuthorization(TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, magnet.trim())
                     magnet = ""
                 },
                 enabled = magnet.trim().startsWith("magnet:?", true) && !busy,

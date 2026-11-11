@@ -271,9 +271,23 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu").magnetFor(item) }
                                         .onSuccess { magnet ->
-                                            val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
-                                            context.startForegroundService(service)
-                                            AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
+                                            if (Store.rootId.isNullOrBlank()) {
+                                                AppModel.setMessage("Choose your Google Drive library folder before starting automatic downloads.")
+                                            } else {
+                                                val request = AppModel.requestWriteAccess
+                                                if (request == null) {
+                                                    AppModel.setMessage("Drive authorization is unavailable. Reopen Bookee and try again.")
+                                                } else request { granted ->
+                                                    if (granted) {
+                                                        val service = Intent(context, TorrentDownloadService::class.java)
+                                                            .setAction(TorrentDownloadService.ACTION_START_MAGNET)
+                                                            .putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
+                                                        if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(service)
+                                                        else context.startService(service)
+                                                        AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
+                                                    } else AppModel.setMessage("Drive write access was not granted. No download was started.")
+                                                }
+                                            }
                                         }
                                         .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
                                 }
