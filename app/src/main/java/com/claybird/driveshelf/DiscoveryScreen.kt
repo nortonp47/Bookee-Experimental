@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -30,7 +31,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,16 +46,18 @@ import kotlinx.coroutines.launch
 fun DiscoveryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tab by remember { mutableIntStateOf(0) }
+    var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
+    var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
+    val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
+    var enabledProviders by remember { mutableStateOf(mapOf(DiscoverySource.OPEN_LIBRARY to prefs.getBoolean("open_library", true), DiscoverySource.GUTENBERG to prefs.getBoolean("gutenberg", true), DiscoverySource.LIBRIVOX to prefs.getBoolean("librivox", true), DiscoverySource.INTERNET_ARCHIVE to prefs.getBoolean("internet_archive", true))) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<DiscoveryResult>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
 
-    val providers: List<DiscoveryProvider> = remember(tab) {
-        if (tab == 0) listOf(OpenLibraryProvider(), GutendexProvider()) else listOf(LibriVoxProvider(), InternetArchiveProvider())
-    }
+    val allProviders: List<DiscoveryProvider> = remember { listOf(OpenLibraryProvider(), GutendexProvider(), LibriVoxProvider(), InternetArchiveProvider()) }
+    val providers = allProviders.filter { enabledProviders[it.source] != false && (mediaType == DiscoveryMediaType.ALL || (mediaType == DiscoveryMediaType.EBOOK && it.source in setOf(DiscoverySource.OPEN_LIBRARY, DiscoverySource.GUTENBERG)) || (mediaType == DiscoveryMediaType.AUDIOBOOK && it.source in setOf(DiscoverySource.LIBRIVOX, DiscoverySource.INTERNET_ARCHIVE))) }
 
     fun runSearch() {
         val q = query.trim()
@@ -65,7 +67,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
         searched = true
         scope.launch {
             try {
-                results = providers.flatMap { source -> runCatching { source.search(DiscoveryQuery(q)) }.getOrDefault(emptyList()) }
+                results = providers.flatMap { source -> runCatching { source.search(DiscoveryQuery(q, mediaType = mediaType, field = field)) }.getOrDefault(emptyList()) }
             } catch (e: Exception) {
                 results = emptyList()
                 error = e.message ?: "Search failed."
@@ -91,21 +93,29 @@ fun DiscoveryScreen(onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            TabRow(selectedTabIndex = tab) {
-                Tab(selected = tab == 0, onClick = { tab = 0; results = emptyList(); searched = false; error = null }, text = { Text("Ebooks") })
-                Tab(selected = tab == 1, onClick = { tab = 1; results = emptyList(); searched = false; error = null }, text = { Text("Audiobooks") })
+            Text("Show results", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(DiscoveryMediaType.ALL, DiscoveryMediaType.EBOOK, DiscoveryMediaType.AUDIOBOOK).forEach { type ->
+                    FilterChip(selected = mediaType == type, onClick = { mediaType = type; results = emptyList(); searched = false }, label = { Text(when(type) { DiscoveryMediaType.ALL -> "All"; DiscoveryMediaType.EBOOK -> "Ebooks"; DiscoveryMediaType.AUDIOBOOK -> "Audiobooks" }) })
+                }
             }
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text(if (tab == 0) "Search Open Library and Gutenberg" else "Search LibriVox and Internet Archive") },
-            )
-            Button(onClick = ::runSearch, enabled = query.isNotBlank() && !loading, modifier = Modifier.fillMaxWidth()) {
+            Text("Search by", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(DiscoveryField.KEYWORD, DiscoveryField.TITLE, DiscoveryField.AUTHOR).forEach { value ->
+                    FilterChip(selected = field == value, onClick = { field = value }, label = { Text(value.name.lowercase().replaceFirstChar { it.uppercase() }) })
+                }
+            }
+            OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search titles, authors, or keywords") })
+            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(DiscoverySource.OPEN_LIBRARY to "Open Library", DiscoverySource.GUTENBERG to "Gutenberg", DiscoverySource.LIBRIVOX to "LibriVox", DiscoverySource.INTERNET_ARCHIVE to "Internet Archive").forEach { (source, label) ->
+                    FilterChip(selected = enabledProviders[source] != false, onClick = { val next = enabledProviders[source] == false; enabledProviders = enabledProviders + (source to next); prefs.edit().putBoolean(source.name.lowercase(), next).apply(); results = emptyList(); searched = false }, label = { Text(label) })
+                }
+            }            Button(onClick = ::runSearch, enabled = query.isNotBlank() && !loading && providers.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Search, contentDescription = null)
                 Text(" Search")
             }
+            if (providers.isEmpty()) Text("Enable at least one search site above.", color = MaterialTheme.colorScheme.error)
             if (loading) CircularProgressIndicator()
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (searched && !loading && error == null && results.isEmpty()) {
