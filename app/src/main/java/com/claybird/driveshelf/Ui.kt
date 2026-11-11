@@ -1260,6 +1260,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }    val context = LocalContext.current
     val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
+    var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
     var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true))) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1275,6 +1276,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                 }
                 Text("Choose which catalogs appear in unified search.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
                 Text("Back")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 15, 30).forEach { v ->
