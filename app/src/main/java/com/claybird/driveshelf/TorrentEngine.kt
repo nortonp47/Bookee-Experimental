@@ -104,13 +104,33 @@ object TorrentEngine {
         }
     }
 
+    private fun magnetInfoHash(value: String): String? {
+        val raw = Regex("(?i)xt=urn:btih:([a-z2-7]{32}|[a-f0-9]{40})").find(value)?.groupValues?.get(1) ?: return null
+        if (raw.length == 40) return raw.lowercase()
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+        val out = StringBuilder()
+        var buffer = 0
+        var bits = 0
+        raw.uppercase().forEach { ch ->
+            val digit = alphabet.indexOf(ch)
+            if (digit < 0) return null
+            buffer = (buffer shl 5) or digit
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                out.append("%02x".format((buffer shr bits) and 0xff))
+            }
+        }
+        return out.toString().takeIf { it.length == 40 }
+    }
+
     fun addMagnet(context: Context, magnetUri: String) {
         val value = magnetUri.trim()
         require(value.startsWith("magnet:?", ignoreCase = true)) { "This is not a valid magnet link." }
         start(context)
         val manager = checkNotNull(session) { "Torrent session did not start." }
-        val hash = Regex("(?i)xt=urn:btih:([a-f0-9]{40})").find(value)?.groupValues?.get(1)?.lowercase()
-            ?: throw IllegalArgumentException("This magnet link must contain a hexadecimal BitTorrent info hash.")
+        val hash = magnetInfoHash(value)
+            ?: throw IllegalArgumentException("This magnet link does not contain a valid BitTorrent info hash.")
         val folder = File(checkNotNull(downloadDirectory), hash)
         check(folder.exists() || folder.mkdirs()) { "Could not create this torrent's temporary folder." }
         torrentFolders[hash] = folder
