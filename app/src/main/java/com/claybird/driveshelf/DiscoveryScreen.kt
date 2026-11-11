@@ -54,6 +54,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var zEmail by remember { mutableStateOf("") }
     var zPassword by remember { mutableStateOf("") }
     var zStatus by remember { mutableStateOf<String?>(null) }
+    var abbHost by remember { mutableStateOf(prefsHost(context)) }
     var zBusy by remember { mutableStateOf(false) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
@@ -62,6 +63,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
         mutableStateOf(
             mapOf(
                 DiscoverySource.Z_LIBRARY to prefs.getBoolean("z_library", true),
+                DiscoverySource.AUDIOBOOK_BAY to prefs.getBoolean("audiobook_bay", true),
                 DiscoverySource.OPEN_LIBRARY to prefs.getBoolean("open_library", true),
                 DiscoverySource.GUTENBERG to prefs.getBoolean("gutenberg", true),
                 DiscoverySource.LIBRIVOX to prefs.getBoolean("librivox", true),
@@ -181,7 +183,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 }
             }
             OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search titles, authors, or keywords") })
-            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)
+            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)\n            OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     DiscoverySource.Z_LIBRARY to "Z-Library",
@@ -226,7 +228,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                             item.description?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             }
-                            if (item.source == DiscoverySource.Z_LIBRARY) {
+                            if (item.source == DiscoverySource.AUDIOBOOK_BAY) {\n                                TextButton(onClick = {\n                                    scope.launch {\n                                        runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }\n                                            .onSuccess { magnet ->\n                                                val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)\n                                                context.startForegroundService(service)\n                                                AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")\n                                            }\n                                            .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }\n                                    }\n                                }) { Text("Download with Bookee") }\n                            }\n                            if (item.source == DiscoverySource.Z_LIBRARY) {
                                 TextButton(onClick = {
                                     scope.launch {
                                         val target = File(context.cacheDir, "provider_downloads")
