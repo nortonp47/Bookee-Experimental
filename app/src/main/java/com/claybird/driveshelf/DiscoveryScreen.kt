@@ -53,8 +53,8 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
 
-    val provider: DiscoveryProvider = remember(tab) {
-        if (tab == 0) OpenLibraryProvider() else LibriVoxProvider()
+    val providers: List<DiscoveryProvider> = remember(tab) {
+        if (tab == 0) listOf(OpenLibraryProvider()) else listOf(LibriVoxProvider(), InternetArchiveProvider())
     }
 
     fun runSearch() {
@@ -65,7 +65,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
         searched = true
         scope.launch {
             try {
-                results = provider.search(DiscoveryQuery(q))
+                results = providers.flatMap { source -> runCatching { source.search(DiscoveryQuery(q)) }.getOrDefault(emptyList()) }
             } catch (e: Exception) {
                 results = emptyList()
                 error = e.message ?: "Search failed."
@@ -100,7 +100,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(if (tab == 0) "Search Open Library" else "Search LibriVox") },
+                label = { Text(if (tab == 0) "Search Open Library" else "Search LibriVox and Internet Archive") },
             )
             Button(onClick = ::runSearch, enabled = query.isNotBlank() && !loading, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Search, contentDescription = null)
