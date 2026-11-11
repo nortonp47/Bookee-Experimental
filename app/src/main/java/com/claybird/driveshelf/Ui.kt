@@ -1264,7 +1264,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
     val context = LocalContext.current
     val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
-    var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }) }
+    var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", null).orEmpty().ifBlank { DEFAULT_ABB_HOST }) }
     var zLibraryHost by remember { mutableStateOf(discoveryPrefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN).orEmpty().ifBlank { ZLibraryClient.DEFAULT_DOMAIN }) }
     var zLibraryDomainError by remember { mutableStateOf<String?>(null) }
     val zLibrary = remember(zLibraryHost) { ZLibraryClient(context.applicationContext, zLibraryHost) }
@@ -1434,7 +1434,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 AndroidView(factory = { ctx -> WebView(ctx).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                     CookieManager.getInstance().setAcceptCookie(true); webViewClient = WebViewClient()
-                    loadUrl(abbHost.trimEnd('/') + "/member/login.php?r=%2F")
+                    loadUrl(normalizeAbbHost(abbHost) + "/member/login.php?r=%2F")
                 } }, modifier = Modifier.fillMaxWidth().height(440.dp))
             } },
             confirmButton = { TextButton(onClick = { CookieManager.getInstance().flush(); showAbbLogin = false }) { Text("Done") } },
