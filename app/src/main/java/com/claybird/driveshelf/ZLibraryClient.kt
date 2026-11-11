@@ -159,10 +159,11 @@ class ZLibraryClient(
         }
         if (body != null) requestBuilder.post(body) else requestBuilder.get()
         http.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code}.")
+            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code}. $DOMAIN_HINT")
             val json = JSONObject(response.body?.string().orEmpty())
             if (json.has("success") && !json.optBoolean("success")) {
-                throw IOException(json.optString("message").ifBlank { "Z-Library rejected the request." })
+                val detail = json.optString("message").ifBlank { json.optString("error") }
+                throw IOException(detail.ifBlank { DOMAIN_HINT })
             }
             return json
         }
@@ -182,6 +183,10 @@ class ZLibraryClient(
 
     companion object {
         const val DEFAULT_DOMAIN = "https://z-library.biz"
+
+        private const val DOMAIN_HINT =
+            "Z-Library rejected the request. Check your email and password, and make sure the " +
+                "Z-Library domain in Settings is your own personal domain (listed on your Z-Library account page)."
 
         /** Accepts a bare host or HTTPS URL, and rejects paths, credentials, and query strings. */
         fun normalizeDomain(raw: String): String? {
