@@ -24,11 +24,11 @@ jobs:
         with:
           gradle-version: 8.9
       - run: gradle assembleDebug --stacktrace
-      - run: cp app/build/outputs/apk/debug/app-debug.apk Bookee.apk
+      - run: cp app/build/outputs/apk/debug/app-debug.apk Bookie-Experimental.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: Bookee-apk
-          path: Bookee.apk
+          name: Bookie-Experimental-apk
+          path: Bookie-Experimental.apk
       # One rolling release with a stable link: the newest main build is always here.
       - name: Publish rolling release
         if: github.ref == 'refs/heads/main'
@@ -36,7 +36,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --cleanup-tag --yes || true
-          gh release create latest Bookee.apk \
-            --title "Bookee (latest build)" \
-            --notes "Build ${{ github.run_number }} from commit ${GITHUB_SHA::7}. Download Bookee.apk and install it." \
+          gh release create latest Bookie-Experimental.apk \
+            --title "Bookie Experimental (latest build)" \
+            --notes "Build ${{ github.run_number }} from commit ${GITHUB_SHA::7}. Download Bookie-Experimental.apk and install it." \
             --target "$GITHUB_SHA"
