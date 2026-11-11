@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId = "com.claybird.driveshelf"
-        minSdk = 26
+        minSdk = 28
         targetSdk = 35
         versionCode = 25
         versionName = "0.10.0"
@@ -63,4 +63,11 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("com.github.junrar:junrar:7.5.5")
+
+    // Native libtorrent runtime for supported Android ABIs.
+    val libtorrent = "2.1.0-39"
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent")
+    implementation("org.libtorrent4j:libtorrent4j-android-x86:$libtorrent")
+    implementation("org.libtorrent4j:libtorrent4j-android-x86_64:$libtorrent")
 }
