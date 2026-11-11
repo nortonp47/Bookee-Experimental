@@ -1,0 +1,176 @@
+package com.claybird.driveshelf
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+@Composable
+fun TorrentScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var magnet by remember { mutableStateOf("") }
+    var bookTitle by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
+        val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
+        if (extraName != null && extraValue != null) intent.putExtra(extraName, extraValue)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            message = "Torrent service command sent."
+        } catch (e: Exception) {
+            message = e.message ?: "Could not start download service."
+        }
+    }
+
+    val torrentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val target = File(context.cacheDir, "selected-${System.currentTimeMillis()}.torrent")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            target.outputStream().use { output -> input.copyTo(output) }
+                        } ?: error("Could not read selected torrent file.")
+                        target
+                    }
+                }
+                result.fold(
+                    onSuccess = { file -> sendService(TorrentDownloadService.ACTION_START_FILE, TorrentDownloadService.EXTRA_FILE, file.absolutePath); message = "Torrent file added to Bookee." },
+                    onFailure = { message = it.message ?: "Could not read torrent file." },
+                )
+                busy = false
+            }
+        }
+    }
+
+    val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            if (bookTitle.isBlank()) {
+                message = "Enter the book title before importing."
+            } else {
+                busy = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val name = (context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                                if (it.moveToFirst()) it.getString(0) else null
+                            } ?: "download.bin").replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                            val target = File(TorrentEngine.downloadsFolder(context), name)
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                target.outputStream().use { output -> input.copyTo(output) }
+                            } ?: error("Could not read selected file.")
+                            target
+                        }
+                    }
+                    result.fold(
+                        onSuccess = { AppModel.importCompletedDownload(it, bookTitle.trim()); message = "Sending file to your Drive library…" },
+                        onFailure = { message = it.message ?: "Could not import selected file." },
+                    )
+                    busy = false
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Downloads") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            )
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).padding(16.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Download authorized content", style = MaterialTheme.typography.titleLarge)
+            Text("Add a magnet link or a .torrent file you have permission to download. Bookee stores downloads in its app folder on this device.", style = MaterialTheme.typography.bodyMedium)
+            OutlinedTextField(
+                value = magnet,
+                onValueChange = { magnet = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Magnet link") },
+                minLines = 2,
+            )
+            Button(
+                onClick = {
+                    sendService(TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, magnet.trim())
+                    magnet = ""
+                },
+                enabled = magnet.trim().startsWith("magnet:?", true) && !busy,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.Download, null)
+                Text("  Add magnet download")
+            }
+            OutlinedButton(onClick = { torrentPicker.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Choose .torrent file")
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = { sendService(TorrentDownloadService.ACTION_PAUSE) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Pause, null); Text(" Pause")
+                }
+                OutlinedButton(onClick = { sendService(TorrentDownloadService.ACTION_RESUME) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.PlayArrow, null); Text(" Resume")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Import a completed file", style = MaterialTheme.typography.titleMedium)
+                    Text("Choose an audiobook or ebook file on this device. Bookee will upload it to the matching Google Drive book folder and verify the upload before removing the temporary local copy.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = bookTitle, onValueChange = { bookTitle = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Book title / Drive folder") }, singleLine = true)
+                    Button(onClick = { importPicker.launch(arrayOf("*/*")) }, enabled = bookTitle.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Choose completed file and import to Drive")
+                    }
+                }
+            }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
+            Text("Downloads folder: ${TorrentEngine.downloadsFolder(context).absolutePath}", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
