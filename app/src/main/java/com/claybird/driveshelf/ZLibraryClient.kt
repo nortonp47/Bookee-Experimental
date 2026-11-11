@@ -163,7 +163,9 @@ class ZLibraryClient(
             val json = JSONObject(response.body?.string().orEmpty())
             if (json.has("success") && !json.optBoolean("success")) {
                 val detail = json.optString("message").ifBlank { json.optString("error") }
-                throw IOException(detail.ifBlank { DOMAIN_HINT })
+                    .ifBlank { json.optString("validationErrors") }
+                // Show what the server actually said (never the request, so no credentials are included).
+                throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
             }
             return json
         }
