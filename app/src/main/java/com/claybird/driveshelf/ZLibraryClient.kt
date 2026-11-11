@@ -77,12 +77,17 @@ class ZLibraryClient(
 
     suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         check(isLoggedIn) { "Connect your Z-Library account in Settings first." }
+        // Search is a public endpoint: the query rides in the URL and no account headers are sent,
+        // which is the shape the API's DiamWall guard lets through.
         val body = FormBody.Builder()
-            .add("message", query.text)
             .add("page", query.page.toString())
             .add("limit", query.pageSize.toString())
             .build()
-        val root = requestJson("/eapi/book/search", body)
+        val root = requestJson(
+            "/eapi/book/search", body,
+            authenticated = false, sendAuth = false,
+            query = mapOf("message" to query.text),
+        )
         val books = root.optJSONArray("books") ?: root.optJSONObject("data")?.optJSONArray("books")
             ?: return@withContext emptyList()
         (0 until books.length()).mapNotNull { index ->
@@ -145,29 +150,89 @@ class ZLibraryClient(
         destination
     }
 
+    /** The host answered with a wall, a redirect loop, a non-JSON page, or was unreachable. */
+    private class HostUnusable(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+    /** The API itself answered and refused the request (bad login, quota, ...). Other hosts won't differ. */
+    private class ApiRejected(message: String) : IOException(message)
+
     private fun requestJson(
         path: String,
         body: okhttp3.RequestBody? = null,
         authenticated: Boolean = true,
         userId: String? = null,
         userKey: String? = null,
+        query: Map<String, String> = emptyMap(),
+        sendAuth: Boolean = true,
     ): JSONObject {
-        val base = domain.toHttpUrlOrNull() ?: throw IllegalStateException("Invalid Z-Library domain.")
-        val url = base.newBuilder().addPathSegments(path.removePrefix("/")).build()
+        fun attempt(host: String) = requestJsonAt(host, path, body, authenticated, userId, userKey, query, sendAuth)
+        val tried = mutableListOf<String>()
+        var last: IOException? = null
+        fun tryHost(host: String): JSONObject? {
+            if (host in tried) return null
+            tried += host
+            return try {
+                attempt(host).also { lastWorkingHost = host }
+            } catch (e: HostUnusable) {
+                last = e
+                null
+            }
+        }
+        lastWorkingHost?.let { tryHost(it)?.let { json -> return json } }
+        tryHost(domain)?.let { return it }
+        // The website domain can be walled while other API domains answer; ask the API which ones exist.
+        for (host in discoverHosts() + FALLBACK_DOMAINS) tryHost(host)?.let { return it }
+        throw IOException(
+            "Z-Library blocked the request on every domain tried (" +
+                tried.joinToString { it.removePrefix("https://") } + "). Last error: " + last?.message,
+            last,
+        )
+    }
+
+    /** Domains the API advertises as serving content directly (not redirectors). Best effort. */
+    private fun discoverHosts(): List<String> = try {
+        val json = requestJsonAt(domain, "/eapi/info/domains", null, false, null, null, emptyMap(), false)
+        val array = json.optJSONArray("domains") ?: json.optJSONObject("data")?.optJSONArray("domains")
+        (0 until (array?.length() ?: 0)).mapNotNull { i ->
+            val item = array?.optJSONObject(i) ?: return@mapNotNull null
+            if (item.has("contentAvailable") && !item.optBoolean("contentAvailable", true)) return@mapNotNull null
+            if (item.optBoolean("isRedirector", false)) return@mapNotNull null
+            normalizeDomain(item.optString("domain"))
+        }
+    } catch (e: IOException) {
+        emptyList()
+    }
+
+    private fun requestJsonAt(
+        host: String,
+        path: String,
+        body: okhttp3.RequestBody?,
+        authenticated: Boolean,
+        userId: String?,
+        userKey: String?,
+        query: Map<String, String>,
+        sendAuth: Boolean,
+    ): JSONObject {
+        val base = host.toHttpUrlOrNull() ?: throw HostUnusable("Invalid Z-Library domain.")
+        val url = base.newBuilder().addPathSegments(path.removePrefix("/")).apply {
+            query.forEach { (k, v) -> addQueryParameter(k, v) }
+        }.build()
+        val shortHost = host.removePrefix("https://")
         val id = userId ?: prefs.getString("remix_userid", null)
         val key = userKey ?: prefs.getString("remix_userkey", null)
         val requestBuilder = Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "application/json")
-            .header("Content-Type", "application/x-www-form-urlencoded")
+        if (body != null) requestBuilder.header("Content-Type", "application/x-www-form-urlencoded")
         if (authenticated) {
             check(!id.isNullOrBlank() && !key.isNullOrBlank()) { "Connect your Z-Library account first." }
         }
-        if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
+        val withAuth = sendAuth && !id.isNullOrBlank() && !key.isNullOrBlank()
+        if (withAuth) {
             // The eAPI documents header auth (remix-userid / remix-userkey); the cookies are also sent
-            // because some endpoints additionally want them.
-            requestBuilder.header("remix-userid", id)
-            requestBuilder.header("remix-userkey", key)
+            // because file downloads want them.
+            requestBuilder.header("remix-userid", id!!)
+            requestBuilder.header("remix-userkey", key!!)
         }
         if (body != null) requestBuilder.post(body) else requestBuilder.get()
 
@@ -177,9 +242,9 @@ class ZLibraryClient(
         fun cookie(name: String, value: String) =
             Cookie.Builder().name(name).value(value).hostOnlyDomain(url.host).path("/").secure().build()
         jar.add(cookie("siteLanguageV2", "en"))
-        if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
-            jar.add(cookie("remix_userid", id))
-            jar.add(cookie("remix_userkey", key))
+        if (withAuth) {
+            jar.add(cookie("remix_userid", id!!))
+            jar.add(cookie("remix_userkey", key!!))
         }
         val trail = mutableListOf<String>()
         val client = http.newBuilder()
@@ -193,19 +258,27 @@ class ZLibraryClient(
         return try {
             client.newCall(requestBuilder.build()).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
-                if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code} from ${domain.removePrefix("https://")}. ${raw.take(160)}")
+                if (!response.isSuccessful) {
+                    throw HostUnusable("HTTP ${response.code} from $shortHost: ${raw.take(80).replace(Regex("\\s+"), " ")}")
+                }
                 val json = try { JSONObject(raw) } catch (e: Exception) {
-                    throw IOException("Z-Library sent a non-JSON reply from ${domain.removePrefix("https://")}: ${raw.take(160)}")
+                    throw HostUnusable("non-JSON reply from $shortHost: ${raw.take(80).replace(Regex("\\s+"), " ")}")
                 }
                 if (json.has("success") && !isSuccess(json.opt("success"))) {
                     val detail = json.optString("message").ifBlank { json.optString("error") }
                     // Include the server's reply (never the request, so no credentials) to make failures diagnosable.
-                    throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
+                    throw ApiRejected(detail.ifBlank { DOMAIN_HINT } + " [" + shortHost + ": " + json.toString().take(240) + "]")
                 }
                 json
             }
+        } catch (e: ApiRejected) {
+            throw e
+        } catch (e: HostUnusable) {
+            throw e
         } catch (e: java.net.ProtocolException) {
-            throw IOException("Z-Library redirected the request in a loop: " + trail.take(5).joinToString(" → "), e)
+            throw HostUnusable("redirect loop at $shortHost: " + trail.take(5).joinToString(" → "), e)
+        } catch (e: IOException) {
+            throw HostUnusable("$shortHost unreachable: ${e.message}", e)
         }
     }
 
@@ -249,6 +322,12 @@ class ZLibraryClient(
     companion object {
         /** One of Z-Library's current main domains (others: z-lib.sk, z-library.im, z-lib.fm). */
         const val DEFAULT_DOMAIN = "https://z-library.sk"
+
+        /** Tried after the configured domain when it is walled; API domains advertised by Z-Library itself. */
+        private val FALLBACK_DOMAINS = listOf("https://z-library.sk", "https://1lib.sk", "https://z-lib.fm")
+
+        @Volatile
+        private var lastWorkingHost: String? = null
 
         private const val LEGACY_DEFAULT_DOMAIN = "https://z-library.biz"
 
