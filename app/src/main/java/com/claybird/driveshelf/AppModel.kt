@@ -403,8 +403,48 @@ object AppModel {
         scope.launch(Dispatchers.IO) { Sync.run() }
     }
 
-    /** Set by MainActivity: asks Google for permission to save artwork into Drive folders, then reports back. */
+    /** Set by MainActivity: asks Google for permission to write files into Drive folders. */
     var requestWriteAccess: ((onResult: (Boolean) -> Unit) -> Unit)? = null
+
+    /**
+     * Called by a completed-download flow. Uploads into the matching book folder, verifies
+     * the Drive copy, then deletes the local temporary download and refreshes the library.
+     */
+    fun importCompletedDownload(localFile: java.io.File, bookTitle: String) {
+        val rootId = Store.rootId
+        if (rootId.isNullOrBlank()) {
+            setMessage("Choose your Google Drive library folder before importing downloads.")
+            return
+        }
+        val requestPermission = requestWriteAccess
+        if (requestPermission == null) {
+            setMessage("Google Drive upload permission is not available yet. Reopen Bookee and try again.")
+            return
+        }
+        requestPermission { granted ->
+            if (!granted) {
+                setMessage("Drive upload permission was not granted. Your download was kept on this device.")
+                return@requestPermission
+            }
+            scope.launch {
+                val result = runCatching {
+                    DriveLibraryImporter.uploadAndCleanup(rootId, bookTitle, localFile)
+                }
+                withContext(Dispatchers.Main) {
+                    result.fold(
+                        onSuccess = { imported ->
+                            val cleanup = if (imported.localFileDeleted) " Local copy removed." else " Local copy kept because it could not be deleted."
+                            setMessage("Uploaded to your Drive library.$cleanup")
+                            refreshLibrary()
+                        },
+                        onFailure = { error ->
+                            setMessage("Could not upload " + localFile.name + ": " + (error.message ?: "Unknown error") + ". The local copy was kept.")
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     /** After a cover was uploaded into the book's folder, show it right away without a rescan. */
     fun setBookCover(book: Book, fileId: String) {
