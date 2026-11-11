@@ -1,0 +1,128 @@
+package com.claybird.driveshelf
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.jsoup.Jsoup
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * AudiobookBay HTML catalog adapter based on licavalentin/audiobookbay's documented
+ * search/detail data model. Host is configurable because the site's hostname changes.
+ * It does not attempt to defeat CAPTCHA, bot checks, or other access controls.
+ */
+class AudiobookBayProvider(
+    hostname: String = "https://audiobookbay.lu",
+    private val client: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build(),
+) : DiscoveryProvider {
+    override val source = DiscoverySource.AUDIOBOOK_BAY
+    private val baseUrl = normalizeHost(hostname)
+
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        require(query.mediaType != DiscoveryMediaType.EBOOK) { "AudiobookBay only provides audiobook listings." }
+        val url = baseUrl.toHttpUrlOrNull()!!.newBuilder()
+            .addPathSegments("page/${query.page}/")
+            .addQueryParameter("s", query.text.lowercase())
+            .addQueryParameter("tt", when (query.field) {
+                DiscoveryField.TITLE -> "1"
+                DiscoveryField.AUTHOR -> "1"
+                DiscoveryField.KEYWORD -> "1,2,3"
+            })
+            .build()
+        val html = getHtml(url.toString())
+        val document = Jsoup.parse(html, baseUrl)
+        if (document.select("#content h3").text().trim() == "Not Found") return@withContext emptyList()
+        document.select("#content div.post").mapNotNull { post ->
+            val titleLink = post.selectFirst("div.postTitle h2 a") ?: return@mapNotNull null
+            val title = titleLink.text().trim()
+            val detailUrl = titleLink.absUrl("href").ifBlank { titleLink.attr("href") }
+            val slug = detailUrl.substringAfter("/audio-books/").trim('/').substringBefore('?')
+            if (title.isBlank() || slug.isBlank()) return@mapNotNull null
+            val info = post.select(".postInfo").text()
+            val cover = post.selectFirst(".postContent img")?.absUrl("src")
+            val format = post.select(".postContent span[style*=color]").firstOrNull()?.text()?.trim()
+            val size = post.select(".postContent span[style*=color]").lastOrNull()?.text()?.trim()
+            DiscoveryResult(
+                id = "abb:$slug",
+                source = source,
+                title = title,
+                description = info.takeIf { it.isNotBlank() },
+                coverUrl = cover?.takeIf { it.startsWith("http") },
+                detailUrl = detailUrl.takeIf { it.startsWith("http") },
+                format = format?.takeIf { it.isNotBlank() },
+                language = info.substringAfter("Language:", "").substringBefore("Keywords:").trim().takeIf { it.isNotBlank() },
+                sizeBytes = parseSizeBytes(size),
+            )
+        }
+    }
+
+    suspend fun magnetFor(result: DiscoveryResult): String = withContext(Dispatchers.IO) {
+        require(result.source == DiscoverySource.AUDIOBOOK_BAY) { "This result is not from AudiobookBay." }
+        val slug = result.id.removePrefix("abb:")
+        require(slug.isNotBlank() && slug != result.id) { "AudiobookBay result is missing its listing ID." }
+        val html = getHtml("${baseUrl.trimEnd('/')}/audio-books/$slug/")
+        val document = Jsoup.parse(html, baseUrl)
+        val title = document.selectFirst(".postTitle h1")?.text()?.trim().orEmpty().ifBlank { result.title }
+        var hash = ""
+        val trackers = mutableListOf<String>()
+        document.select(".postContent table tr").forEach { row ->
+            val label = row.select("td").firstOrNull()?.text()?.trim().orEmpty()
+            val value = row.select("td").lastOrNull()?.text()?.trim().orEmpty()
+            when (label) {
+                "Info Hash:" -> hash = value
+                "Tracker:" -> trackers += value.split(Regex("\\s+")).filter { it.startsWith("udp://") || it.startsWith("http://") || it.startsWith("https://") }
+            }
+        }
+        if (hash.isBlank()) throw IOException("AudiobookBay listing did not expose a torrent info hash.")
+        val magnet = StringBuilder("magnet:?xt=urn:btih:$hash&dn=${URLEncoder.encode(title, "UTF-8")}")
+        trackers.forEach { tracker -> magnet.append("&tr=").append(URLEncoder.encode(tracker, "UTF-8")) }
+        magnet.toString()
+    }
+
+    private fun getHtml(url: String): String {
+        val request = Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Accept", "text/html").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                if (response.code == 403 || response.code == 429 || response.code == 503) {
+                    throw IOException("AudiobookBay blocked this request (HTTP ${response.code}). Open the site in your browser or check the configured host.")
+                }
+                throw IOException("AudiobookBay returned HTTP ${response.code}.")
+            }
+            return response.body?.string()?.takeIf { it.isNotBlank() }
+                ?: throw IOException("AudiobookBay returned an empty page.")
+        }
+    }
+
+    private fun parseSizeBytes(value: String?): Long? {
+        val match = Regex("([0-9]+(?:\\.[0-9]+)?)\\s*(B|KB|MB|GB|TB)", RegexOption.IGNORE_CASE)
+            .find(value.orEmpty()) ?: return null
+        val amount = match.groupValues[1].toDoubleOrNull() ?: return null
+        val power = when (match.groupValues[2].uppercase()) {
+            "KB" -> 1
+            "MB" -> 2
+            "GB" -> 3
+            "TB" -> 4
+            else -> 0
+        }
+        return (amount * Math.pow(1024.0, power.toDouble())).toLong()
+    }
+
+    private fun normalizeHost(host: String): String {
+        val trimmed = host.trim().trimEnd('/')
+        require(trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
+            "AudiobookBay host must start with https:// or http://."
+        }
+        return trimmed
+    }
+
+    companion object {
+        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+    }
+}
