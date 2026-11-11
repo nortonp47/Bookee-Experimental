@@ -327,6 +327,28 @@ fun TorrentScreen(onBack: () -> Unit) {
                 }
             }
             Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Downloads are stored in Android/data/com.claybird.driveshelf/files/downloads/<id> and removed after a verified Drive upload.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    val crash = remember { mutableStateOf(CrashLog.last(context)) }
+                    crash.value?.let { text ->
+                        Text("Last crash:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                        Text(text.take(900), style = MaterialTheme.typography.labelSmall)
+                        TextButton(onClick = { CrashLog.clear(context); crash.value = null }) { Text("Clear crash") }
+                    }
+                    val log = TorrentEngine.recentLog()
+                    if (log.isEmpty()) {
+                        Text("No engine events yet.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Engine events:", style = MaterialTheme.typography.labelMedium)
+                        log.takeLast(25).forEach { Text(it, style = MaterialTheme.typography.labelSmall) }
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Import a completed file", style = MaterialTheme.typography.titleMedium)
                     Text("Choose an audiobook or ebook file on this device. Bookee will upload it to the matching Google Drive book folder and verify the upload before removing the temporary local copy.", style = MaterialTheme.typography.bodySmall)
