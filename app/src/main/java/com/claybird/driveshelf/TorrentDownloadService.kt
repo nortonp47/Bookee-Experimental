@@ -40,6 +40,7 @@ class TorrentDownloadService : Service() {
         AppModel.init(applicationContext)
         serviceScope.launch {
             while (isActive) {
+                runCatching { TorrentEngine.applySavedSelections() }
                 runCatching { processCompletedTorrents() }
                 delay(2_000)
             }
