@@ -257,6 +257,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                         Text(item.title, style = MaterialTheme.typography.titleMedium)
                         item.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                         Text(item.source.name.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        Text("FORMAT  ·  ${item.format?.takeIf { it.isNotBlank() } ?: extractFileFormat(item.title) ?: "Not provided by source"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Row {
                             item.publishedAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
                             item.duration?.let { Text(" · $it", style = MaterialTheme.typography.labelSmall) }
