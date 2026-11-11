@@ -86,8 +86,18 @@ class TorrentDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val command = intent ?: return START_NOT_STICKY
         startForeground(NOTIFICATION_ID, notification("Preparing authorized download…"))
+        if (intent == null) {
+            // The system restarted the service after the process was killed: bring back saved downloads.
+            try {
+                TorrentEngine.start(this)
+            } catch (e: Exception) {
+                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("Download error: ${e.message ?: "unknown error"}"))
+            }
+            if (!TorrentEngine.hasSavedDownloads()) stopSelf(startId)
+            return START_STICKY
+        }
+        val command: Intent = intent
         try {
             when (command.action) {
                 ACTION_START_MAGNET -> TorrentEngine.addMagnet(this, command.getStringExtra(EXTRA_MAGNET).orEmpty())

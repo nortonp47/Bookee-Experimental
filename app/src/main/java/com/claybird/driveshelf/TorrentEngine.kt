@@ -1,10 +1,11 @@
 package com.claybird.driveshelf
 
 import android.content.Context
+import org.json.JSONObject
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
-import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentFlags
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
@@ -24,6 +25,7 @@ object TorrentEngine {
     @Volatile private var session: SessionManager? = null
     @Volatile private var downloadDirectory: File? = null
     private val torrentFolders = java.util.concurrent.ConcurrentHashMap<String, File>()
+    @Volatile private var appContext: Context? = null
 
     @Volatile var lastError: String? = null
         private set
@@ -99,10 +101,12 @@ object TorrentEngine {
             val dir = File(context.applicationContext.getExternalFilesDir(null) ?: context.filesDir, "downloads")
             check(dir.exists() || dir.mkdirs()) { "Could not create Bookee's download folder." }
             downloadDirectory = dir
+            appContext = context.applicationContext
             val manager = SessionManager()
             manager.addListener(alerts)
             manager.start()
             session = manager
+            restoreSaved(manager, dir)
         }
     }
 
@@ -126,6 +130,45 @@ object TorrentEngine {
         return out.toString().takeIf { it.length == 40 }
     }
 
+    // --- Persistence -------------------------------------------------------------------------
+    // The native session does not survive process death, so every accepted magnet/.torrent is
+    // recorded here until its Drive import completes. On the next session start the queue is
+    // re-added; libtorrent re-checks the files already on disk and carries on (or reports the
+    // torrent complete, which hands it to the importer).
+
+    private fun queuePrefs() = appContext?.getSharedPreferences("torrent_queue", Context.MODE_PRIVATE)
+
+    private fun saveEntry(id: String, kind: String, value: String) {
+        queuePrefs()?.edit()?.putString(id, JSONObject().put("kind", kind).put("value", value).toString())?.apply()
+    }
+
+    fun hasSavedDownloads(): Boolean = queuePrefs()?.all?.isNotEmpty() == true
+
+    private fun forgetEntry(id: String) {
+        queuePrefs()?.edit()?.remove(id)?.apply()
+    }
+
+    private fun restoreSaved(manager: SessionManager, downloads: File) {
+        val prefs = queuePrefs() ?: return
+        prefs.all.forEach { (id, raw) ->
+            runCatching {
+                val entry = JSONObject(raw as String)
+                val value = entry.getString("value")
+                val folder = File(downloads, id)
+                if (!folder.exists() && !folder.mkdirs()) return@runCatching
+                torrentFolders[id] = folder
+                when (entry.getString("kind")) {
+                    "magnet" -> manager.download(value, folder, torrent_flags_t())
+                    "file" -> {
+                        val file = File(value)
+                        if (file.isFile) manager.download(TorrentInfo(file), folder) else forgetEntry(id)
+                    }
+                    else -> forgetEntry(id)
+                }
+            }.onFailure { lastError = it.message ?: "Could not restore a saved download." }
+        }
+    }
+
     fun addMagnet(context: Context, magnetUri: String) {
         val value = magnetUri.trim()
         require(value.startsWith("magnet:?", ignoreCase = true)) { "This is not a valid magnet link." }
@@ -136,6 +179,7 @@ object TorrentEngine {
         val folder = File(checkNotNull(downloadDirectory), hash)
         check(folder.exists() || folder.mkdirs()) { "Could not create this torrent's temporary folder." }
         torrentFolders[hash] = folder
+        saveEntry(hash, "magnet", value)
         manager.download(value, folder, torrent_flags_t())
     }
 
@@ -152,6 +196,7 @@ object TorrentEngine {
         torrentFolders[hash] = folder
         val metadataCopy = File(folder, torrentFile.name)
         if (torrentFile.absolutePath != metadataCopy.absolutePath) torrentFile.copyTo(metadataCopy, overwrite = true)
+        saveEntry(hash, "file", metadataCopy.absolutePath)
         manager.download(info, folder)
         if (torrentFile.absolutePath != metadataCopy.absolutePath) torrentFile.delete()
     }
@@ -185,13 +230,18 @@ object TorrentEngine {
      * import has already deleted the local data, so a later "resume all" cannot re-download it.
      */
     fun removeTorrent(id: String): Boolean {
+        torrentFolders.remove(id.lowercase())
+        forgetEntry(id.lowercase())
         val manager = session ?: return false
         val handle = findHandle(id) ?: return false
-        torrentFolders.remove(id.lowercase())
         return runCatching { manager.remove(handle); true }.getOrDefault(false)
     }
 
-    fun folderForTorrent(id: String): File? = torrentFolders[id]
+    /** The per-torrent folder is always `<downloads>/<info-hash>`, so it can be found after a restart too. */
+    fun folderForTorrent(id: String): File? {
+        val key = id.lowercase()
+        return torrentFolders[key] ?: downloadDirectory?.let { File(it, key) }?.takeIf { it.isDirectory }
+    }
 
     fun isRunning(): Boolean = session?.isRunning == true
 

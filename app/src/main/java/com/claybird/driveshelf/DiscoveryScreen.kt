@@ -62,6 +62,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN
     val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
     var zConnected by remember(zLibraryDomain) { mutableStateOf(zLibrary.isLoggedIn) }
+    val torznab = remember { TorznabSettings(context.applicationContext) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
     var enabledProviders by remember {
@@ -73,6 +74,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 DiscoverySource.GUTENBERG to prefs.getBoolean("gutenberg", true),
                 DiscoverySource.LIBRIVOX to prefs.getBoolean("librivox", true),
                 DiscoverySource.INTERNET_ARCHIVE to prefs.getBoolean("internet_archive", true),
+                DiscoverySource.TORZNAB to prefs.getBoolean("torznab", true),
             )
         )
     }
@@ -90,13 +92,14 @@ fun DiscoveryScreen(onBack: () -> Unit) {
             add(GutendexProvider())
             add(LibriVoxProvider())
             add(InternetArchiveProvider())
+            torznab.provider()?.let { add(it) }
         }
     }
     val providers = allProviders.filter {
         enabledProviders[it.source] != false &&
             (mediaType == DiscoveryMediaType.ALL ||
-                (mediaType == DiscoveryMediaType.EBOOK && it.source in setOf(DiscoverySource.Z_LIBRARY, DiscoverySource.OPEN_LIBRARY, DiscoverySource.GUTENBERG)) ||
-                (mediaType == DiscoveryMediaType.AUDIOBOOK && it.source in setOf(DiscoverySource.AUDIOBOOK_BAY, DiscoverySource.LIBRIVOX, DiscoverySource.INTERNET_ARCHIVE)))
+                (mediaType == DiscoveryMediaType.EBOOK && it.source in setOf(DiscoverySource.Z_LIBRARY, DiscoverySource.OPEN_LIBRARY, DiscoverySource.GUTENBERG, DiscoverySource.TORZNAB)) ||
+                (mediaType == DiscoveryMediaType.AUDIOBOOK && it.source in setOf(DiscoverySource.AUDIOBOOK_BAY, DiscoverySource.LIBRIVOX, DiscoverySource.INTERNET_ARCHIVE, DiscoverySource.TORZNAB)))
     }
 
     fun runSearch() {
@@ -205,13 +208,14 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Catalogs", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
+                        listOfNotNull(
                             DiscoverySource.Z_LIBRARY to "Z-Library",
                             DiscoverySource.AUDIOBOOK_BAY to "AudiobookBay",
                             DiscoverySource.OPEN_LIBRARY to "Open Library",
                             DiscoverySource.GUTENBERG to "Gutenberg",
                             DiscoverySource.LIBRIVOX to "LibriVox",
                             DiscoverySource.INTERNET_ARCHIVE to "Archive",
+                            if (torznab.isConfigured) DiscoverySource.TORZNAB to "Torznab" else null,
                         ).forEach { (source, label) ->
                             FilterChip(
                                 selected = enabledProviders[source] != false,
@@ -269,25 +273,46 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu").magnetFor(item) }
                                         .onSuccess { magnet ->
-                                            if (Store.rootId.isNullOrBlank()) {
-                                                AppModel.setMessage("Choose your Google Drive library folder before starting automatic downloads.")
-                                            } else {
-                                                val request = AppModel.requestWriteAccess
-                                                if (request == null) {
-                                                    AppModel.setMessage("Drive authorization is unavailable. Reopen Bookee and try again.")
-                                                } else request { granted ->
-                                                    if (granted) {
-                                                        val service = Intent(context, TorrentDownloadService::class.java)
-                                                            .setAction(TorrentDownloadService.ACTION_START_MAGNET)
-                                                            .putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
-                                                        if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(service)
-                                                        else context.startService(service)
-                                                        AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
-                                                    } else AppModel.setMessage("Drive write access was not granted. No download was started.")
-                                                }
-                                            }
+                                            startTorrentDownload(
+                                                context,
+                                                TorrentDownloadService.ACTION_START_MAGNET,
+                                                TorrentDownloadService.EXTRA_MAGNET,
+                                                magnet,
+                                                "AudiobookBay torrent added to Bookee downloads.",
+                                            )
                                         }
                                         .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
+                                }
+                            }) { Text("Download with Bookee") }
+                        }
+                        if (item.source == DiscoverySource.TORZNAB) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    val provider = torznab.provider()
+                                    if (provider == null) {
+                                        AppModel.setMessage("Torznab is not configured. Add the indexer in Settings.")
+                                        return@launch
+                                    }
+                                    runCatching { provider.resolveTorrent(item, File(context.cacheDir, "provider_downloads")) }
+                                        .onSuccess { source ->
+                                            when (source) {
+                                                is TorrentSource.Magnet -> startTorrentDownload(
+                                                    context,
+                                                    TorrentDownloadService.ACTION_START_MAGNET,
+                                                    TorrentDownloadService.EXTRA_MAGNET,
+                                                    source.uri,
+                                                    "Torznab magnet added to Bookee downloads.",
+                                                )
+                                                is TorrentSource.TorrentFile -> startTorrentDownload(
+                                                    context,
+                                                    TorrentDownloadService.ACTION_START_FILE,
+                                                    TorrentDownloadService.EXTRA_FILE,
+                                                    source.file.absolutePath,
+                                                    "Torznab torrent added to Bookee downloads.",
+                                                )
+                                            }
+                                        }
+                                        .onFailure { AppModel.setMessage("Torznab: ${it.message ?: "Could not fetch the torrent."}") }
                                 }
                             }) { Text("Download with Bookee") }
                         }

@@ -54,6 +54,11 @@ class ZLibraryClient(
         profileName(json)
     }
 
+    /** Forgets the stored session tokens on this device. */
+    fun logout() {
+        prefs.edit().clear().apply()
+    }
+
     suspend fun loginWithTokens(userId: String, userKey: String): String = withContext(Dispatchers.IO) {
         require(userId.isNotBlank() && userKey.isNotBlank()) { "Both account token values are required." }
         val json = requestJson("/eapi/user/profile", authenticated = false, userId = userId, userKey = userKey)

@@ -1273,17 +1273,29 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var zBusy by remember { mutableStateOf(false) }
     var zMessage by remember { mutableStateOf<String?>(null) }
     var showAbbLogin by remember { mutableStateOf(false) }
-    var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true))) }
+    var zUseTokens by remember { mutableStateOf(false) }
+    var zUserId by remember { mutableStateOf("") }
+    var zUserKey by remember { mutableStateOf("") }
+    val torznab = remember { TorznabSettings(context.applicationContext) }
+    var torznabEndpoint by remember { mutableStateOf(torznab.endpoint) }
+    var torznabKey by remember { mutableStateOf(torznab.apiKey) }
+    var torznabError by remember { mutableStateOf<String?>(null) }
+    var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true), "torznab" to discoveryPrefs.getBoolean("torznab", true))) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = {
                 val normalized = ZLibraryClient.normalizeDomain(zLibraryHost)
+                val torznabUrl = TorznabSettings.normalizeEndpoint(torznabEndpoint)
                 if (normalized == null) {
                     zLibraryDomainError = "Enter a valid domain, such as https://z-library.biz."
+                } else if (torznabEndpoint.isNotBlank() && torznabUrl == null) {
+                    torznabError = "Enter a valid indexer URL, such as http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab/."
                 } else {
                     zLibraryHost = normalized
                     discoveryPrefs.edit().putString("z_library_domain", normalized).apply()
+                    torznab.endpoint = torznabUrl.orEmpty()
+                    torznab.apiKey = torznabKey.trim()
                     onDismiss()
                 }
             }) { Text("Done") }
@@ -1292,7 +1304,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search providers", style = MaterialTheme.typography.titleSmall)
-                listOf("z_library" to "Z-Library", "audiobook_bay" to "AudiobookBay", "open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive").forEach { (key, label) ->
+                listOf("z_library" to "Z-Library", "audiobook_bay" to "AudiobookBay", "open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive", "torznab" to "Torznab indexer").forEach { (key, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Text(label, Modifier.weight(1f))
                         Switch(checked = providerEnabled[key] == true, onCheckedChange = { enabled -> providerEnabled = providerEnabled + (key to enabled); discoveryPrefs.edit().putBoolean(key, enabled).apply() })
@@ -1310,6 +1322,8 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 }
                 OutlinedTextField(value = zLibraryHost, onValueChange = { zLibraryHost = it; zLibraryDomainError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Z-Library domain") }, supportingText = { Text(zLibraryDomainError ?: "Used for Z-Library login, search, and book pages.") }, isError = zLibraryDomainError != null)
                 OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay website") })
+                OutlinedTextField(value = torznabEndpoint, onValueChange = { torznabEndpoint = it; torznabError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab indexer URL") }, supportingText = { Text(torznabError ?: "Your own Jackett or Prowlarr Torznab feed. Leave blank to turn it off.") }, isError = torznabError != null)
+                OutlinedTextField(value = torznabKey, onValueChange = { torznabKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab API key") }, visualTransformation = PasswordVisualTransformation())
                 Text("Back")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 15, 30).forEach { v ->
@@ -1367,19 +1381,48 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
         },
     )
     if (showZLogin) {
-        AlertDialog(onDismissRequest = { if (!zBusy) showZLogin = false }, title = { Text("Connect Z-Library") },
+        val signedIn = zLibrary.isLoggedIn
+        AlertDialog(onDismissRequest = { if (!zBusy) showZLogin = false }, title = { Text(if (signedIn) "Z-Library account" else "Connect Z-Library") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = zEmail, onValueChange = { zEmail = it }, label = { Text("Email") }, singleLine = true)
-                OutlinedTextField(value = zPassword, onValueChange = { zPassword = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                if (signedIn) {
+                    Text("This device is signed in to Z-Library.")
+                } else if (zUseTokens) {
+                    Text("Paste the remix_userid and remix_userkey values from a Z-Library session.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = zUserId, onValueChange = { zUserId = it }, label = { Text("remix_userid") }, singleLine = true)
+                    OutlinedTextField(value = zUserKey, onValueChange = { zUserKey = it }, label = { Text("remix_userkey") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                } else {
+                    OutlinedTextField(value = zEmail, onValueChange = { zEmail = it }, label = { Text("Email") }, singleLine = true)
+                    OutlinedTextField(value = zPassword, onValueChange = { zPassword = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
+                }
+                if (!signedIn) {
+                    TextButton(onClick = { zUseTokens = !zUseTokens; zMessage = null }, enabled = !zBusy) {
+                        Text(if (zUseTokens) "Use email and password instead" else "Use account tokens instead")
+                    }
+                }
                 zMessage?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (zBusy) CircularProgressIndicator()
             } },
-            confirmButton = { TextButton(enabled = !zBusy && zEmail.isNotBlank() && zPassword.isNotBlank(), onClick = {
-                zBusy = true; zMessage = null
-                settingsScope.launch { runCatching { zLibrary.login(zEmail.trim(), zPassword) }
-                    .onSuccess { zPassword = ""; showZLogin = false }
-                    .onFailure { zMessage = it.message ?: "Sign-in failed." }; zBusy = false }
-            }) { Text("Sign in") } },
+            confirmButton = {
+                if (signedIn) {
+                    TextButton(onClick = { zLibrary.logout(); zMessage = null; showZLogin = false }) { Text("Sign out") }
+                } else {
+                    TextButton(
+                        enabled = !zBusy && (if (zUseTokens) zUserId.isNotBlank() && zUserKey.isNotBlank() else zEmail.isNotBlank() && zPassword.isNotBlank()),
+                        onClick = {
+                            zBusy = true; zMessage = null
+                            settingsScope.launch {
+                                runCatching {
+                                    if (zUseTokens) zLibrary.loginWithTokens(zUserId.trim(), zUserKey.trim())
+                                    else zLibrary.login(zEmail.trim(), zPassword)
+                                }
+                                    .onSuccess { zPassword = ""; zUserKey = ""; showZLogin = false }
+                                    .onFailure { zMessage = it.message ?: "Sign-in failed." }
+                                zBusy = false
+                            }
+                        },
+                    ) { Text("Sign in") }
+                }
+            },
             dismissButton = { TextButton(onClick = { showZLogin = false }, enabled = !zBusy) { Text("Cancel") } })
     }
     if (showAbbLogin) {
