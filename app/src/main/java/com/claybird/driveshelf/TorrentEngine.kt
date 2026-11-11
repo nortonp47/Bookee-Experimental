@@ -4,6 +4,8 @@ import android.content.Context
 import org.json.JSONObject
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
+import org.libtorrent4j.SessionParams
+import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Priority
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
@@ -136,7 +138,11 @@ object TorrentEngine {
             appContext = context.applicationContext
             val manager = SessionManager()
             manager.addListener(alerts)
-            manager.start()
+            // The default also listens on [::]:6881; on mobile networks without working IPv6 most tracker
+            // announces then fail with "Network is unreachable", so listen on IPv4 only.
+            val settings = SettingsPack()
+            settings.listenInterfaces("0.0.0.0:6881")
+            manager.start(SessionParams(settings))
             session = manager
             restoreSaved(manager, dir)
         }
