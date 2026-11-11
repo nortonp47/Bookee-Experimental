@@ -1,5 +1,6 @@
 package com.claybird.driveshelf
 
+import java.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -39,7 +40,14 @@ class AudiobookBayProvider(
         val html = getHtml(url.toString())
         val document = Jsoup.parse(html, baseUrl)
         if (document.select("#content h3").text().trim() == "Not Found") return@withContext emptyList()
-        document.select("#content div.post").mapNotNull { post ->
+        document.select("#content div.post").mapNotNull { originalPost ->
+            // The upstream package handles occasional base64-encoded cached post bodies.
+            val post = if (originalPost.classNames().contains("re-ab")) {
+                runCatching {
+                    val decoded = String(Base64.getDecoder().decode(originalPost.text().trim()), Charsets.UTF_8)
+                    Jsoup.parse(decoded).body()
+                }.getOrDefault(originalPost)
+            } else originalPost
             val titleLink = post.selectFirst("div.postTitle h2 a") ?: return@mapNotNull null
             val title = titleLink.text().trim()
             val detailUrl = titleLink.absUrl("href").ifBlank { titleLink.attr("href") }
