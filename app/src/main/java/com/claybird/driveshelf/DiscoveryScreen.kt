@@ -54,7 +54,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var searched by remember { mutableStateOf(false) }
 
     val providers: List<DiscoveryProvider> = remember(tab) {
-        if (tab == 0) listOf(OpenLibraryProvider()) else listOf(LibriVoxProvider(), InternetArchiveProvider())
+        if (tab == 0) listOf(OpenLibraryProvider(), GutendexProvider()) else listOf(LibriVoxProvider(), InternetArchiveProvider())
     }
 
     fun runSearch() {
@@ -100,7 +100,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(if (tab == 0) "Search Open Library" else "Search LibriVox and Internet Archive") },
+                label = { Text(if (tab == 0) "Search Open Library and Gutenberg" else "Search LibriVox and Internet Archive") },
             )
             Button(onClick = ::runSearch, enabled = query.isNotBlank() && !loading, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Filled.Search, contentDescription = null)
