@@ -23,11 +23,13 @@ import java.util.concurrent.TimeUnit
  */
 class ZLibraryClient(
     context: Context,
-    private val domain: String = "https://1lib.sk",
+    domain: String = DEFAULT_DOMAIN,
     private val http: OkHttpClient = OkHttpClient.Builder()
         .callTimeout(60, TimeUnit.SECONDS)
         .build(),
 ) {
+    private val domain: String = normalizeDomain(domain) ?: DEFAULT_DOMAIN
+
     private val prefs by lazy {
         val masterKey = MasterKey.Builder(context.applicationContext)
             .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
@@ -174,6 +176,19 @@ class ZLibraryClient(
         json.optJSONObject("user")?.optString("name")?.takeIf { it.isNotBlank() } ?: "Z-Library account connected"
 
     companion object {
+        const val DEFAULT_DOMAIN = "https://z-library.biz"
+
+        /** Accepts a bare host or HTTPS URL, and rejects paths, credentials, and query strings. */
+        fun normalizeDomain(raw: String): String? {
+            val input = raw.trim().trimEnd('/')
+            if (input.isBlank()) return null
+            val withScheme = if ("://" in input) input else "https://$input"
+            val parsed = withScheme.toHttpUrlOrNull() ?: return null
+            if (parsed.encodedPath != "/" || parsed.query != null || parsed.fragment != null ||
+                parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return null
+            return parsed.newBuilder().scheme("https").encodedPath("/").build().toString().trimEnd('/')
+        }
+
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     }
 }
