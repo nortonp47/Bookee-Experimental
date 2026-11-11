@@ -64,12 +64,6 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN
     val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
     var zConnected by remember(zLibraryDomain) { mutableStateOf(zLibrary.isLoggedIn) }
-    var showZLogin by remember { mutableStateOf(false) }
-    var zEmail by remember { mutableStateOf("") }
-    var zPassword by remember { mutableStateOf("") }
-    var zStatus by remember { mutableStateOf<String?>(null) }
-    var abbHost by remember { mutableStateOf(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
-    var zBusy by remember { mutableStateOf(false) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
     var enabledProviders by remember {
@@ -90,10 +84,10 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
 
-    val allProviders: List<DiscoveryProvider> = remember(zConnected, abbHost) {
+    val allProviders: List<DiscoveryProvider> = remember(zConnected) {
         buildList {
             if (zConnected) add(zLibrary.asDiscoveryProvider())
-            add(AudiobookBayProvider(abbHost))
+            add(AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu"))
             add(OpenLibraryProvider())
             add(GutendexProvider())
             add(LibriVoxProvider())
@@ -143,39 +137,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
         }
     }
 
-    if (showZLogin) {
-        AlertDialog(
-            onDismissRequest = { if (!zBusy) showZLogin = false },
-            title = { Text("Connect Z-Library") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Sign in with your Z-Library account. Your session tokens are stored encrypted on this device.")
-                    OutlinedTextField(value = zEmail, onValueChange = { zEmail = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = zPassword, onValueChange = { zPassword = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-                    zStatus?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    if (zBusy) CircularProgressIndicator()
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !zBusy && zEmail.isNotBlank() && zPassword.isNotBlank(), onClick = {
-                    zBusy = true
-                    zStatus = null
-                    scope.launch {
-                        runCatching { zLibrary.login(zEmail.trim(), zPassword) }
-                            .onSuccess {
-                                zConnected = true
-                                showZLogin = false
-                                zPassword = ""
-                                zStatus = "Connected"
-                            }
-                            .onFailure { zStatus = it.message ?: "Could not sign in." }
-                        zBusy = false
-                    }
-                }) { Text("Sign in") }
-            },
-            dismissButton = { TextButton(onClick = { showZLogin = false }, enabled = !zBusy) { Text("Cancel") } },
-        )
-    }
+
 
     Scaffold(
         topBar = {
@@ -242,15 +204,6 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Z-Library", style = MaterialTheme.typography.titleSmall)
-                        Text(if (zConnected) "Connected" else "Sign in to include your Z-Library account", style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = { showZLogin = true }) { Text(if (zConnected) "Account" else "Connect") }
-                }
-            }
-            item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Catalogs", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,14 +229,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                             )
                         }
                     }
-                    OutlinedTextField(
-                        value = abbHost,
-                        onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("AudiobookBay site address") },
-                        textStyle = MaterialTheme.typography.bodySmall,
-                    )
+
                 }
             }
             if (loading) {
@@ -322,7 +268,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                         if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
                             TextButton(onClick = {
                                 scope.launch {
-                                    runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }
+                                    runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu").magnetFor(item) }
                                         .onSuccess { magnet ->
                                             val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
                                             context.startForegroundService(service)
