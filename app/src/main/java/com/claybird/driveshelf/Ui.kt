@@ -5,7 +5,6 @@ package com.claybird.driveshelf
 import android.graphics.Bitmap
 import android.webkit.CookieManager
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1445,7 +1444,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                    webViewClient = WebViewClient()
+                    webViewClient = HttpsUpgradeWebViewClient()
                     loadUrl("$loginBase/login")
                     zWebView = this
                 } }, modifier = Modifier.fillMaxWidth().height(420.dp))
@@ -1486,7 +1485,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 Text("Sign in to the main AudiobookBay site. The community forum uses a separate account.")
                 AndroidView(factory = { ctx -> WebView(ctx).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-                    CookieManager.getInstance().setAcceptCookie(true); webViewClient = WebViewClient()
+                    CookieManager.getInstance().setAcceptCookie(true); webViewClient = HttpsUpgradeWebViewClient()
                     loadUrl(normalizeAbbHost(abbHost) + "/member/login.php?r=%2F")
                 } }, modifier = Modifier.fillMaxWidth().height(440.dp))
             } },
