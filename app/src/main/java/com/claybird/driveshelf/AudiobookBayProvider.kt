@@ -95,20 +95,35 @@ class AudiobookBayProvider(
         magnet.toString()
     }
 
-    private fun getHtml(url: String): String {
-        val requestBuilder = Request.Builder().url(url).header("User-Agent", USER_AGENT).header("Accept", "text/html")
-        CookieManager.getInstance().getCookie(baseUrl)?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Cookie", it) }
-        val request = requestBuilder.build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                if (response.code == 403 || response.code == 429 || response.code == 503) {
-                    throw IOException("AudiobookBay blocked this request (HTTP ${response.code}). Open the site in your browser or check the configured host.")
+    private fun getHtml(startUrl: String): String {
+        // Redirects are followed by hand so http:// targets are upgraded to https:// (Android blocks
+        // cleartext) and so a redirect we cannot follow is reported with its target.
+        val manual = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        var current = startUrl.toHttpUrlOrNull() ?: throw IOException("Invalid AudiobookBay URL.")
+        repeat(6) {
+            val requestBuilder = Request.Builder().url(current).header("User-Agent", USER_AGENT).header("Accept", "text/html")
+            CookieManager.getInstance().getCookie(current.toString())?.takeIf { it.isNotBlank() }
+                ?.let { requestBuilder.header("Cookie", it) }
+            manual.newCall(requestBuilder.build()).execute().use { response ->
+                if (response.code in 300..399) {
+                    val location = response.header("Location")
+                        ?: throw IOException("AudiobookBay returned HTTP ${response.code} with no redirect target.")
+                    val target = current.resolve(location)
+                        ?: throw IOException("AudiobookBay redirected to an unusable address: ${location.take(120)}")
+                    current = if (target.scheme == "http") target.newBuilder().scheme("https").build() else target
+                    return@use
                 }
-                throw IOException("AudiobookBay returned HTTP ${response.code}.")
+                if (!response.isSuccessful) {
+                    if (response.code == 403 || response.code == 429 || response.code == 503) {
+                        throw IOException("AudiobookBay blocked this request (HTTP ${response.code}). Open the site in your browser or check the configured host.")
+                    }
+                    throw IOException("AudiobookBay returned HTTP ${response.code} for ${current.host}${current.encodedPath}.")
+                }
+                return response.body?.string()?.takeIf { it.isNotBlank() }
+                    ?: throw IOException("AudiobookBay returned an empty page.")
             }
-            return response.body?.string()?.takeIf { it.isNotBlank() }
-                ?: throw IOException("AudiobookBay returned an empty page.")
         }
+        throw IOException("AudiobookBay redirected too many times (last: ${current.host}${current.encodedPath}).")
     }
 
     private fun parseSizeBytes(value: String?): Long? {
