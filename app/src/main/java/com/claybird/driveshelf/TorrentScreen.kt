@@ -201,6 +201,9 @@ fun TorrentScreen(onBack: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Text("Download queue", style = MaterialTheme.typography.titleLarge)
+            TorrentEngine.lastError?.let { error ->
+                Text("Engine: $error", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             if (downloads.isEmpty()) {
                 Text("No active or completed torrents in this session yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
             } else {
