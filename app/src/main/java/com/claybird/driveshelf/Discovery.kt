@@ -140,8 +140,8 @@ class ZLibraryProvider(
         val requestBuilder = Request.Builder().url(url).get().header("Accept", "application/json")
         adapterToken?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Authorization", "Bearer $it") }
         client.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Z-Library adapter returned HTTP ${response.code()}.")
-            val payload = JSONObject(response.body()?.string().orEmpty())
+            if (!response.isSuccessful) throw IOException("Z-Library adapter returned HTTP ${response.code}.")
+            val payload = JSONObject(response.body?.string().orEmpty())
             val items = payload.optJSONArray("items") ?: payload.optJSONArray("books")
                 ?: return@withContext emptyList()
             (0 until items.length()).mapNotNull { index ->
@@ -181,8 +181,8 @@ class OpenLibraryProvider(
             .build()
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Open Library returned HTTP ${response.code()}.")
-            val root = JSONObject(response.body()?.string().orEmpty())
+            if (!response.isSuccessful) throw IOException("Open Library returned HTTP ${response.code}.")
+            val root = JSONObject(response.body?.string().orEmpty())
             val docs = root.optJSONArray("docs") ?: return@withContext emptyList()
             (0 until docs.length()).mapNotNull { i ->
                 val item = docs.optJSONObject(i) ?: return@mapNotNull null
@@ -222,8 +222,8 @@ class LibriVoxProvider(
             .build()
         val request = Request.Builder().url(url).header("Accept", "application/json").build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("LibriVox returned HTTP ${response.code()}.")
-            val root = JSONObject(response.body()?.string().orEmpty())
+            if (!response.isSuccessful) throw IOException("LibriVox returned HTTP ${response.code}.")
+            val root = JSONObject(response.body?.string().orEmpty())
             val items = root.optJSONArray("books") ?: return@withContext emptyList()
             (0 until items.length()).mapNotNull { i ->
                 val item = items.optJSONObject(i) ?: return@mapNotNull null
