@@ -33,10 +33,15 @@ data class DiscoveryResult(
 
 enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE, GUTENBERG }
 
+enum class DiscoveryMediaType { ALL, EBOOK, AUDIOBOOK }
+enum class DiscoveryField { KEYWORD, TITLE, AUTHOR }
+
 data class DiscoveryQuery(
     val text: String,
     val page: Int = 1,
     val pageSize: Int = 20,
+    val mediaType: DiscoveryMediaType = DiscoveryMediaType.ALL,
+    val field: DiscoveryField = DiscoveryField.KEYWORD,
 ) {
     init {
         require(text.isNotBlank()) { "Search text must not be blank." }
