@@ -48,8 +48,10 @@ import java.io.File
 fun DiscoveryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val zLibrary = remember { ZLibraryClient(context.applicationContext) }
-    var zConnected by remember { mutableStateOf(zLibrary.isLoggedIn) }
+    val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
+    val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN
+    val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
+    var zConnected by remember(zLibraryDomain) { mutableStateOf(zLibrary.isLoggedIn) }
     var showZLogin by remember { mutableStateOf(false) }
     var zEmail by remember { mutableStateOf("") }
     var zPassword by remember { mutableStateOf("") }
@@ -58,7 +60,6 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var zBusy by remember { mutableStateOf(false) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
-    val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
     var enabledProviders by remember {
         mutableStateOf(
             mapOf(
