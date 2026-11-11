@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -53,7 +54,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var zEmail by remember { mutableStateOf("") }
     var zPassword by remember { mutableStateOf("") }
     var zStatus by remember { mutableStateOf<String?>(null) }
-    var abbHost by remember { mutableStateOf(prefsHost(context)) }
+    var abbHost by remember { mutableStateOf((context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE).getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu")) }
     var zBusy by remember { mutableStateOf(false) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
