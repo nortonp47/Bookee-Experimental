@@ -66,7 +66,7 @@ class AudiobookBayProvider(
                 description = info.takeIf { it.isNotBlank() },
                 coverUrl = cover?.takeIf { it.startsWith("http") },
                 detailUrl = detailUrl.takeIf { it.startsWith("http") },
-                format = format?.takeIf { it.isNotBlank() },
+                format = format?.takeIf { it.isNotBlank() }?.let { normalizeFormat(it) } ?: extractFileFormat(title),
                 language = info.substringAfter("Language:", "").substringBefore("Keywords:").trim().takeIf { it.isNotBlank() },
                 sizeBytes = parseSizeBytes(size),
             )
