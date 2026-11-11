@@ -9,7 +9,7 @@ import android.webkit.WebViewClient
  * leave the in-app sign-in WebViews on an ERR_CLEARTEXT_NOT_PERMITTED error page; upgrade
  * those navigations back to https instead.
  */
-class HttpsUpgradeWebViewClient : WebViewClient() {
+open class HttpsUpgradeWebViewClient : WebViewClient() {
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val url = request.url.toString()
         if (url.startsWith("http://", ignoreCase = true)) {

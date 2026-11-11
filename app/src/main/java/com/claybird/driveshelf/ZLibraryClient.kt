@@ -32,6 +32,7 @@ class ZLibraryClient(
         .build(),
 ) {
     private val domain: String = normalizeDomain(domain) ?: DEFAULT_DOMAIN
+    private val appContext: Context = context.applicationContext
 
     private val prefs by lazy {
         val masterKey = MasterKey.Builder(context.applicationContext)
@@ -182,11 +183,36 @@ class ZLibraryClient(
         tryHost(domain)?.let { return it }
         // The website domain can be walled while other API domains answer; ask the API which ones exist.
         for (host in discoverHosts() + FALLBACK_DOMAINS) tryHost(host)?.let { return it }
-        throw IOException(
-            "Z-Library blocked the request on every domain tried (" +
-                tried.joinToString { it.removePrefix("https://") } + "). Last error: " + last?.message,
-            last,
-        )
+        // The guard lets a real browser engine through even when plain HTTP is refused.
+        val form = (body as? FormBody)?.let { fb -> (0 until fb.size).associate { fb.name(it) to fb.value(it) } }
+        val pathAndQuery = "/" + path.removePrefix("/") + if (query.isEmpty()) "" else
+            "?" + query.entries.joinToString("&") {
+                java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
+            }
+        val id = userId ?: prefs.getString("remix_userid", null)
+        val key = userKey ?: prefs.getString("remix_userkey", null)
+        val cookies = if (sendAuth && !id.isNullOrBlank() && !key.isNullOrBlank())
+            mapOf("remix_userid" to id, "remix_userkey" to key) else emptyMap()
+        val webReply = try {
+            kotlinx.coroutines.runBlocking { ZLibraryWebFetch.fetch(appContext, domain, pathAndQuery, form, cookies) }
+        } catch (e: Exception) {
+            throw IOException(
+                "Z-Library blocked direct requests (" + tried.joinToString { it.removePrefix("https://") } +
+                    ": " + last?.message + ") and the browser-engine retry failed: " + (e.message ?: e.javaClass.simpleName),
+                e,
+            )
+        }
+        val json = try { JSONObject(webReply.body) } catch (e: Exception) {
+            throw IOException(
+                "Z-Library answered the browser-engine request with HTTP ${webReply.status} and a non-JSON page: " +
+                    webReply.body.take(120).replace(Regex("\\s+"), " ") + " (direct: " + last?.message + ")",
+            )
+        }
+        if (json.has("success") && !isSuccess(json.opt("success"))) {
+            val detail = json.optString("message").ifBlank { json.optString("error") }
+            throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + json.toString().take(240) + "]")
+        }
+        return json
     }
 
     /** Domains the API advertises as serving content directly (not redirectors). Best effort. */
