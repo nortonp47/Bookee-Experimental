@@ -33,6 +33,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.material3.LinearProgressIndicator
+import kotlinx.coroutines.delay
+import java.util.Locale
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +52,17 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
+private fun formatBytes(value: Long): String {
+    if (value < 1024L) return "$value B"
+    val units = listOf("KB", "MB", "GB", "TB")
+    var amount = value.toDouble()
+    var unit = -1
+    while (amount >= 1024.0 && unit < units.lastIndex) { amount /= 1024.0; unit++ }
+    return String.format(Locale.getDefault(), "%.1f %s", amount, units[unit])
+}
+
+private fun formatRate(value: Long): String = "${formatBytes(value)}/s"
+
 fun TorrentScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -54,6 +70,13 @@ fun TorrentScreen(onBack: () -> Unit) {
     var bookTitle by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var downloads by remember { mutableStateOf<List<TorrentEngine.DownloadSnapshot>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            downloads = withContext(Dispatchers.IO) { TorrentEngine.snapshots() }
+            delay(1000)
+        }
+    }
 
     fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
         val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
@@ -161,6 +184,30 @@ fun TorrentScreen(onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
+            Text("Download queue", style = MaterialTheme.typography.titleLarge)
+            if (downloads.isEmpty()) {
+                Text("No active or completed torrents in this session yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            } else {
+                Text("${downloads.size} torrent${if (downloads.size == 1) "" else "s"} · updates every second", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                downloads.forEach { download ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(download.name, style = MaterialTheme.typography.titleSmall)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(download.status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                                Text(String.format(Locale.getDefault(), "%.1f%%", download.progress * 100f), style = MaterialTheme.typography.labelMedium)
+                            }
+                            LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+                            Text("${formatBytes(download.downloadedBytes)} / ${if (download.totalBytes > 0L) formatBytes(download.totalBytes) else "Size unknown"}", style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("↓ ${formatRate(download.downloadRate)}", style = MaterialTheme.typography.labelSmall)
+                                Text("↑ ${formatRate(download.uploadRate)}", style = MaterialTheme.typography.labelSmall)
+                                Text("${download.peers} peers", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Import a completed file", style = MaterialTheme.typography.titleMedium)
