@@ -1,0 +1,179 @@
+package com.claybird.driveshelf
+
+import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Authenticated Z-Library client based on the public bipinkrish/Zlibrary-API endpoint
+ * contract. Credentials/tokens are stored in Android encrypted preferences.
+ *
+ * The upstream API is unofficial and can change; users can change the base domain in
+ * a future settings surface without changing the provider contract.
+ */
+class ZLibraryClient(
+    context: Context,
+    private val domain: String = "https://1lib.sk",
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(60, TimeUnit.SECONDS)
+        .build(),
+) {
+    private val prefs by lazy {
+        val masterKey = MasterKey.Builder(context.applicationContext)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context.applicationContext,
+            "zlibrary_credentials",
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+    }
+
+    val isLoggedIn: Boolean get() = !prefs.getString("remix_userid", null).isNullOrBlank() &&
+        !prefs.getString("remix_userkey", null).isNullOrBlank()
+
+    suspend fun login(email: String, password: String): String = withContext(Dispatchers.IO) {
+        require(email.isNotBlank() && password.isNotBlank()) { "Enter your Z-Library email and password." }
+        val body = FormBody.Builder().add("email", email).add("password", password).build()
+        val json = requestJson("/eapi/user/login", body, authenticated = false)
+        saveSession(json)
+        profileName(json)
+    }
+
+    suspend fun loginWithTokens(userId: String, userKey: String): String = withContext(Dispatchers.IO) {
+        require(userId.isNotBlank() && userKey.isNotBlank()) { "Both account token values are required." }
+        val json = requestJson("/eapi/user/profile", authenticated = false, userId = userId, userKey = userKey)
+        saveSession(json, userId, userKey)
+        profileName(json)
+    }
+
+    suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        check(isLoggedIn) { "Connect your Z-Library account in Settings first." }
+        val body = FormBody.Builder()
+            .add("message", query.text)
+            .add("page", query.page.toString())
+            .add("limit", query.pageSize.toString())
+            .build()
+        val root = requestJson("/eapi/book/search", body)
+        val books = root.optJSONArray("books") ?: root.optJSONObject("data")?.optJSONArray("books")
+            ?: return@withContext emptyList()
+        (0 until books.length()).mapNotNull { index ->
+            val book = books.optJSONObject(index) ?: return@mapNotNull null
+            val title = book.optString("title").trim()
+            val id = book.optString("id").trim()
+            val hash = book.optString("hash").trim()
+            if (title.isBlank() || id.isBlank() || hash.isBlank()) return@mapNotNull null
+            val authors = book.optJSONArray("authors")
+            val author = when {
+                authors != null && authors.length() > 0 -> authors.optJSONObject(0)?.optString("author")?.takeIf { it.isNotBlank() }
+                    ?: authors.optString(0).takeIf { it.isNotBlank() }
+                else -> book.optString("author").takeIf { it.isNotBlank() }
+            }
+            DiscoveryResult(
+                id = "zlibrary:$id:$hash",
+                source = DiscoverySource.Z_LIBRARY,
+                title = title,
+                author = author,
+                description = book.optString("description").takeIf { it.isNotBlank() },
+                coverUrl = book.optString("cover").takeIf { it.startsWith("http") },
+                detailUrl = "${domain.trimEnd('/')}/book/$id/$hash",
+                format = book.optString("extension").takeIf { it.isNotBlank() },
+                language = book.optString("language").takeIf { it.isNotBlank() },
+                publishedAt = book.optString("year").takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    suspend fun download(result: DiscoveryResult, targetDirectory: File): File = withContext(Dispatchers.IO) {
+        check(isLoggedIn) { "Connect your Z-Library account first." }
+        require(result.source == DiscoverySource.Z_LIBRARY) { "This result is not from Z-Library." }
+        val parts = result.id.removePrefix("zlibrary:").split(":", limit = 2)
+        require(parts.size == 2) { "The Z-Library result is missing its book identifier." }
+        val metadata = requestJson("/eapi/book/${parts[0]}/${parts[1]}/file")
+        val fileInfo = metadata.optJSONObject("file") ?: throw IOException("Z-Library did not return file information.")
+        val downloadUrl = fileInfo.optString("downloadLink").takeIf { it.startsWith("https://") }
+            ?: throw IOException("Z-Library did not return a valid download link.")
+        val rawName = buildString {
+            append(fileInfo.optString("description").ifBlank { result.title })
+            result.author?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+            fileInfo.optString("extension").takeIf { it.isNotBlank() }?.let { append(".$it") }
+        }
+        val safeName = rawName.replace(Regex("[\\\\/:*?\\"<>|]"), "_").take(180)
+        val url = downloadUrl.toHttpUrlOrNull() ?: throw IOException("Invalid download URL.")
+        val request = Request.Builder().url(url).get()
+            .header("User-Agent", USER_AGENT)
+            .build()
+        targetDirectory.mkdirs()
+        val destination = File(targetDirectory, safeName.ifBlank { "book-download" })
+        http.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Z-Library file server returned HTTP ${response.code}.")
+            val body = response.body ?: throw IOException("Z-Library returned an empty file.")
+            body.byteStream().use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
+        }
+        if (!destination.exists() || destination.length() == 0L) {
+            destination.delete()
+            throw IOException("The downloaded file was empty.")
+        }
+        destination
+    }
+
+    private fun requestJson(
+        path: String,
+        body: okhttp3.RequestBody? = null,
+        authenticated: Boolean = true,
+        userId: String? = null,
+        userKey: String? = null,
+    ): JSONObject {
+        val base = domain.toHttpUrlOrNull() ?: throw IllegalStateException("Invalid Z-Library domain.")
+        val url = base.newBuilder().addPathSegments(path.removePrefix("/")).build()
+        val id = userId ?: prefs.getString("remix_userid", null)
+        val key = userKey ?: prefs.getString("remix_userkey", null)
+        val requestBuilder = Request.Builder().url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/x-www-form-urlencoded")
+        if (authenticated) {
+            check(!id.isNullOrBlank() && !key.isNullOrBlank()) { "Connect your Z-Library account first." }
+        }
+        if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
+            requestBuilder.header("Cookie", "siteLanguageV2=en; remix_userid=$id; remix_userkey=$key")
+        }
+        if (body != null) requestBuilder.post(body) else requestBuilder.get()
+        http.newCall(requestBuilder.build()).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code}.")
+            val json = JSONObject(response.body?.string().orEmpty())
+            if (json.has("success") && !json.optBoolean("success")) {
+                throw IOException(json.optString("message").ifBlank { "Z-Library rejected the request." })
+            }
+            return json
+        }
+    }
+
+    private fun saveSession(json: JSONObject, suppliedId: String? = null, suppliedKey: String? = null) {
+        val user = json.optJSONObject("user") ?: throw IOException("Z-Library did not return an account profile.")
+        val id = suppliedId ?: user.optString("id")
+        val key = suppliedKey ?: user.optString("remix_userkey")
+        if (id.isBlank() || key.isBlank()) throw IOException("Z-Library did not return valid session tokens.")
+        prefs.edit().putString("remix_userid", id).putString("remix_userkey", key)
+            .putString("display_name", user.optString("name")).apply()
+    }
+
+    private fun profileName(json: JSONObject): String =
+        json.optJSONObject("user")?.optString("name")?.takeIf { it.isNotBlank() } ?: "Z-Library account connected"
+
+    companion object {
+        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
+    }
+}
