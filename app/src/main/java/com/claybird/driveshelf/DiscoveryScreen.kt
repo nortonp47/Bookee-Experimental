@@ -3,15 +3,20 @@ package com.claybird.driveshelf
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Search
@@ -26,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -37,9 +43,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -47,6 +58,7 @@ import java.io.File
 @Composable
 fun DiscoveryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
     val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN
@@ -56,7 +68,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var zEmail by remember { mutableStateOf("") }
     var zPassword by remember { mutableStateOf("") }
     var zStatus by remember { mutableStateOf<String?>(null) }
-    var abbHost by remember { mutableStateOf((context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE).getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu")) }
+    var abbHost by remember { mutableStateOf(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
     var zBusy by remember { mutableStateOf(false) }
     var mediaType by remember { mutableStateOf(DiscoveryMediaType.ALL) }
     var field by remember { mutableStateOf(DiscoveryField.KEYWORD) }
@@ -98,19 +110,35 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     fun runSearch() {
         val q = query.trim()
         if (q.isEmpty() || loading) return
+        if (providers.isEmpty()) {
+            error = "Turn on at least one catalog to search."
+            return
+        }
         loading = true
         error = null
         searched = true
+        results = emptyList()
+        keyboard?.hide()
+        val selectedProviders = providers.toList()
+        val selectedType = mediaType
+        val selectedField = field
         scope.launch {
             val collected = mutableListOf<DiscoveryResult>()
             val failures = mutableListOf<String>()
-            providers.forEach { provider ->
-                runCatching { provider.search(DiscoveryQuery(q, mediaType = mediaType, field = field)) }
-                    .onSuccess { collected += it }
-                    .onFailure { failures += "${provider.source.name}: ${it.message ?: "search failed"}" }
+            coroutineScope {
+                selectedProviders.map { provider ->
+                    async {
+                        runCatching { provider.search(DiscoveryQuery(q, mediaType = selectedType, field = selectedField)) }
+                            .onSuccess { found -> synchronized(collected) { collected.addAll(found) } }
+                            .onFailure { failure -> synchronized(failures) { failures += "${provider.source.name.replace('_', ' ')}: ${failure.message ?: "search failed"}" } }
+                    }
+                }.awaitAll()
             }
-            results = collected
-            if (collected.isEmpty() && failures.isNotEmpty()) error = failures.joinToString("\n")
+            results = collected.distinctBy { it.id }
+            if (failures.isNotEmpty()) {
+                error = if (results.isEmpty()) failures.joinToString("\\n")
+                else "${results.size} results found. Some catalogs did not respond: ${failures.joinToString("; ")}"
+            }
             loading = false
         }
     }
@@ -160,112 +188,171 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 },
             )
         },
+        bottomBar = {
+            Surface(tonalElevation = 3.dp) {
+                Button(
+                    onClick = ::runSearch,
+                    enabled = query.isNotBlank() && !loading && providers.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    if (loading) {
+                        CircularProgressIndicator(modifier = Modifier.height(18.dp), strokeWidth = 2.dp)
+                        Text("  Searching catalogs…")
+                    } else {
+                        Icon(Icons.Filled.Search, contentDescription = null)
+                        Text("  Search")
+                    }
+                }
+            }
+        },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Column(Modifier.weight(1f)) {
-                    Text("Z-Library", style = MaterialTheme.typography.titleMedium)
-                    Text(if (zConnected) "Account connected" else "Connect your account to search", style = MaterialTheme.typography.bodySmall)
-                }
-                TextButton(onClick = { showZLogin = true }) { Text(if (zConnected) "Account" else "Sign in") }
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("Title, author, or keyword") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { runSearch() }),
+                )
             }
-            Text("Show results", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(DiscoveryMediaType.ALL, DiscoveryMediaType.EBOOK, DiscoveryMediaType.AUDIOBOOK).forEach { type ->
-                    FilterChip(selected = mediaType == type, onClick = { mediaType = type; results = emptyList(); searched = false }, label = { Text(when(type) { DiscoveryMediaType.ALL -> "All"; DiscoveryMediaType.EBOOK -> "Ebooks"; DiscoveryMediaType.AUDIOBOOK -> "Audiobooks" }) })
-                }
-            }
-            Text("Search by", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(DiscoveryField.KEYWORD, DiscoveryField.TITLE, DiscoveryField.AUTHOR).forEach { value ->
-                    FilterChip(selected = field == value, onClick = { field = value }, label = { Text(value.name.lowercase().replaceFirstChar { it.uppercase() }) })
-                }
-            }
-            OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search titles, authors, or keywords") })
-            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)
-            OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    DiscoverySource.Z_LIBRARY to "Z-Library",
-                    DiscoverySource.AUDIOBOOK_BAY to "AudiobookBay",
-                    DiscoverySource.OPEN_LIBRARY to "Open Library",
-                    DiscoverySource.GUTENBERG to "Gutenberg",
-                    DiscoverySource.LIBRIVOX to "LibriVox",
-                    DiscoverySource.INTERNET_ARCHIVE to "Internet Archive",
-                ).forEach { (source, label) ->
-                    FilterChip(
-                        selected = enabledProviders[source] != false,
-                        onClick = {
-                            val next = enabledProviders[source] == false
-                            enabledProviders = enabledProviders + (source to next)
-                            prefs.edit().putBoolean(source.name.lowercase(), next).apply()
-                            results = emptyList()
-                            searched = false
-                        },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            Button(onClick = ::runSearch, enabled = query.isNotBlank() && !loading && providers.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Filled.Search, contentDescription = null)
-                Text(" Search")
-            }
-            if (providers.isEmpty()) Text("Enable at least one connected search site above.", color = MaterialTheme.colorScheme.error)
-            if (loading) CircularProgressIndicator()
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (searched && !loading && error == null && results.isEmpty()) Text("No results found.", style = MaterialTheme.typography.bodyMedium)
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(results, key = { it.id }) { item ->
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.titleMedium)
-                            item.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                            Text(item.source.name.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
-                            Row {
-                                item.publishedAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
-                                item.duration?.let { Text(" · $it", style = MaterialTheme.typography.labelSmall) }
-                                item.language?.let { Text(" · $it", style = MaterialTheme.typography.labelSmall) }
-                            }
-                            item.description?.takeIf { it.isNotBlank() }?.let {
-                                Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                            }
-                            if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }
-                                            .onSuccess { magnet ->
-                                                val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
-                                                context.startForegroundService(service)
-                                                AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
-                                            }
-                                            .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
-                                    }
-                                }) { Text("Download with Bookee") }
-                            }
-                            if (item.source == DiscoverySource.Z_LIBRARY) {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        val target = File(context.cacheDir, "provider_downloads")
-                                        runCatching { zLibrary.download(item, target) }
-                                            .onSuccess { AppModel.importCompletedDownload(it, item.title) }
-                                            .onFailure { AppModel.setMessage("Z-Library download failed: ${it.message ?: "Unknown error"}") }
-                                    }
-                                }) { Text("Download and import to Drive") }
-                            }
-                            item.detailUrl?.takeIf { it.startsWith("https://") }?.let { url ->
-                                Text("View source", color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.clickable {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                    }.padding(top = 4.dp))
-                            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Find", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(DiscoveryMediaType.ALL, DiscoveryMediaType.EBOOK, DiscoveryMediaType.AUDIOBOOK).forEach { type ->
+                            FilterChip(
+                                selected = mediaType == type,
+                                onClick = { mediaType = type; results = emptyList(); searched = false; error = null },
+                                label = { Text(when (type) { DiscoveryMediaType.ALL -> "Everything"; DiscoveryMediaType.EBOOK -> "Ebooks"; DiscoveryMediaType.AUDIOBOOK -> "Audiobooks" }) },
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(DiscoveryField.KEYWORD, DiscoveryField.TITLE, DiscoveryField.AUTHOR).forEach { value ->
+                            FilterChip(selected = field == value, onClick = { field = value }, label = { Text(value.name.lowercase().replaceFirstChar { it.uppercase() }) })
                         }
                     }
                 }
             }
-            Spacer(Modifier.padding(bottom = 4.dp))
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Z-Library", style = MaterialTheme.typography.titleSmall)
+                        Text(if (zConnected) "Connected" else "Sign in to include your Z-Library account", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { showZLogin = true }) { Text(if (zConnected) "Account" else "Connect") }
+                }
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Catalogs", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            DiscoverySource.Z_LIBRARY to "Z-Library",
+                            DiscoverySource.AUDIOBOOK_BAY to "AudiobookBay",
+                            DiscoverySource.OPEN_LIBRARY to "Open Library",
+                            DiscoverySource.GUTENBERG to "Gutenberg",
+                            DiscoverySource.LIBRIVOX to "LibriVox",
+                            DiscoverySource.INTERNET_ARCHIVE to "Archive",
+                        ).forEach { (source, label) ->
+                            FilterChip(
+                                selected = enabledProviders[source] != false,
+                                onClick = {
+                                    val next = enabledProviders[source] == false
+                                    enabledProviders = enabledProviders + (source to next)
+                                    prefs.edit().putBoolean(source.name.lowercase(), next).apply()
+                                    results = emptyList()
+                                    searched = false
+                                    error = null
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = abbHost,
+                        onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("AudiobookBay site address") },
+                        textStyle = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            if (loading) {
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator()
+                        Text("Searching ${providers.size} catalogs…", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            error?.let { message ->
+                item { Text(message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+            if (searched && !loading && results.isEmpty() && error == null) {
+                item { Text("No results found. Try a different search or enable more catalogs.", style = MaterialTheme.typography.bodyMedium) }
+            }
+            if (results.isNotEmpty()) {
+                item {
+                    Text("${results.size} results", style = MaterialTheme.typography.titleSmall)
+                }
+            }
+            items(results, key = { it.id }) { item ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                        item.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        Text(item.source.name.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+                        Row {
+                            item.publishedAt?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
+                            item.duration?.let { Text(" · $it", style = MaterialTheme.typography.labelSmall) }
+                            item.language?.let { Text(" · $it", style = MaterialTheme.typography.labelSmall) }
+                        }
+                        item.description?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }
+                                        .onSuccess { magnet ->
+                                            val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
+                                            context.startForegroundService(service)
+                                            AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
+                                        }
+                                        .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
+                                }
+                            }) { Text("Download with Bookee") }
+                        }
+                        if (item.source == DiscoverySource.Z_LIBRARY) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    val target = File(context.cacheDir, "provider_downloads")
+                                    runCatching { zLibrary.download(item, target) }
+                                        .onSuccess { AppModel.importCompletedDownload(it, item.title) }
+                                        .onFailure { AppModel.setMessage("Z-Library download failed: ${it.message ?: "Unknown error"}") }
+                                }
+                            }) { Text("Download and import to Drive") }
+                        }
+                        item.detailUrl?.takeIf { it.startsWith("https://") }?.let { url ->
+                            Text(
+                                "View source",
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }.padding(top = 4.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(4.dp)) }
         }
     }
 }
