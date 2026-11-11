@@ -36,6 +36,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -1262,8 +1264,8 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
     val context = LocalContext.current
     val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
-    var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
-    var zLibraryHost by remember { mutableStateOf(discoveryPrefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN) }
+    var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }) }
+    var zLibraryHost by remember { mutableStateOf(discoveryPrefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN).orEmpty().ifBlank { ZLibraryClient.DEFAULT_DOMAIN }) }
     var zLibraryDomainError by remember { mutableStateOf<String?>(null) }
     val zLibrary = remember(zLibraryHost) { ZLibraryClient(context.applicationContext, zLibraryHost) }
     val settingsScope = rememberCoroutineScope()
@@ -1285,7 +1287,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = {
-                val normalized = ZLibraryClient.normalizeDomain(zLibraryHost)
+                val normalized = ZLibraryClient.normalizeDomain(zLibraryHost.ifBlank { ZLibraryClient.DEFAULT_DOMAIN })
                 val torznabUrl = TorznabSettings.normalizeEndpoint(torznabEndpoint)
                 if (normalized == null) {
                     zLibraryDomainError = "Enter a valid domain, such as https://z-library.biz."
@@ -1302,7 +1304,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
         },
         title = { Text("Settings") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Search providers", style = MaterialTheme.typography.titleSmall)
                 listOf("z_library" to "Z-Library", "audiobook_bay" to "AudiobookBay", "open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive", "torznab" to "Torznab indexer").forEach { (key, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
