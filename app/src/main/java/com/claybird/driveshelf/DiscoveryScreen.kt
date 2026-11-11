@@ -59,7 +59,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
-    val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN) ?: ZLibraryClient.DEFAULT_DOMAIN
+    val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN).orEmpty().ifBlank { ZLibraryClient.DEFAULT_DOMAIN }
     val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
     var zConnected by remember(zLibraryDomain) { mutableStateOf(zLibrary.isLoggedIn) }
     val torznab = remember { TorznabSettings(context.applicationContext) }
@@ -87,7 +87,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val allProviders: List<DiscoveryProvider> = remember(zConnected) {
         buildList {
             if (zConnected) add(zLibrary.asDiscoveryProvider())
-            add(AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu"))
+            add(AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }))
             add(OpenLibraryProvider())
             add(GutendexProvider())
             add(LibriVoxProvider())
@@ -271,7 +271,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                         if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
                             TextButton(onClick = {
                                 scope.launch {
-                                    runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu").magnetFor(item) }
+                                    runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }).magnetFor(item) }
                                         .onSuccess { magnet ->
                                             startTorrentDownload(
                                                 context,
