@@ -9,7 +9,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.claybird.driveshelf"
+        applicationId = "com.claybird.driveshelf.experimental"
         minSdk = 28
         targetSdk = 35
         versionCode = 25
