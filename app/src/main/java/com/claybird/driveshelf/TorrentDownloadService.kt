@@ -29,19 +29,20 @@ class TorrentDownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val command = intent ?: return START_NOT_STICKY
         startForeground(NOTIFICATION_ID, notification("Preparing authorized download…"))
         try {
-            when (intent?.action) {
-                ACTION_START_MAGNET -> TorrentEngine.addMagnet(this, intent.getStringExtra(EXTRA_MAGNET).orEmpty())
+            when (command.action) {
+                ACTION_START_MAGNET -> TorrentEngine.addMagnet(this, command.getStringExtra(EXTRA_MAGNET).orEmpty())
                 ACTION_START_FILE -> {
-                    val path = intent.getStringExtra(EXTRA_FILE).orEmpty()
+                    val path = command.getStringExtra(EXTRA_FILE).orEmpty()
                     TorrentEngine.addTorrentFile(this, File(path))
                 }
                 ACTION_PAUSE -> TorrentEngine.pauseAll()
                 ACTION_RESUME -> TorrentEngine.resumeAll()
                 else -> TorrentEngine.start(this)
             }
-            val message = when (intent?.action) {
+            val message = when (command.action) {
                 ACTION_PAUSE -> "Downloads paused"
                 ACTION_RESUME -> "Downloads resumed"
                 else -> "Bookee torrent session is running"
