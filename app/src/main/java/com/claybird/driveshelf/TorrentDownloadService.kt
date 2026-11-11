@@ -69,10 +69,10 @@ class TorrentDownloadService : Service() {
                     ?: throw IllegalStateException("Choose your Google Drive library folder before automatic uploads.")
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
-                val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder)
+                val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder, deleteLocal = !TorrentEngine.keepLocalCopy(this))
                 TorrentEngine.removeTorrent(torrent.id)
                 getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID, notification("${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
+                    NOTIFICATION_ID, notification(if (TorrentEngine.keepLocalCopy(this)) "${result.uploadedCount} file(s) uploaded to Drive. Local copy kept." else "${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
                 )
                 retryAfter.remove(torrent.id)
             } catch (e: Exception) {
