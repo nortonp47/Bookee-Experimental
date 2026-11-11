@@ -54,6 +54,12 @@ class ZLibraryClient(
         profileName(json)
     }
 
+    /** Stores session tokens captured from a browser sign-in without calling the API. */
+    fun saveTokens(userId: String, userKey: String) {
+        require(userId.isNotBlank() && userKey.isNotBlank()) { "Both account token values are required." }
+        prefs.edit().putString("remix_userid", userId).putString("remix_userkey", userKey).apply()
+    }
+
     /** Forgets the stored session tokens on this device. */
     fun logout() {
         prefs.edit().clear().apply()
@@ -155,15 +161,23 @@ class ZLibraryClient(
             check(!id.isNullOrBlank() && !key.isNullOrBlank()) { "Connect your Z-Library account first." }
         }
         if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
+            // The eAPI documents header auth (remix-userid / remix-userkey); the cookies are also sent
+            // because some endpoints additionally want them.
+            requestBuilder.header("remix-userid", id)
+            requestBuilder.header("remix-userkey", key)
             requestBuilder.header("Cookie", "siteLanguageV2=en; remix_userid=$id; remix_userkey=$key")
         }
         if (body != null) requestBuilder.post(body) else requestBuilder.get()
         http.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code}. $DOMAIN_HINT")
-            val json = JSONObject(response.body?.string().orEmpty())
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code} from ${domain.removePrefix("https://")}. ${raw.take(160)}")
+            val json = try { JSONObject(raw) } catch (e: Exception) {
+                throw IOException("Z-Library sent a non-JSON reply from ${domain.removePrefix("https://")}: ${raw.take(160)}")
+            }
             if (json.has("success") && !json.optBoolean("success")) {
                 val detail = json.optString("message").ifBlank { json.optString("error") }
-                throw IOException(detail.ifBlank { DOMAIN_HINT })
+                // Include the server's reply (never the request, so no credentials) to make failures diagnosable.
+                throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
             }
             return json
         }
