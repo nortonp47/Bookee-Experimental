@@ -1465,15 +1465,16 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 } else {
                     zWebBusy = true; zWebMessage = null
                     settingsScope.launch {
-                        runCatching { ZLibraryClient(context.applicationContext, origin).loginWithTokens(id, key) }
-                            .onSuccess {
-                                discoveryPrefs.edit().putString("z_library_domain", origin).apply()
-                                zLibraryHost = origin
-                                CookieManager.getInstance().flush()
-                                showZWebLogin = false
-                            }
-                            .onFailure { zWebMessage = it.message ?: "Could not verify the sign-in." }
+                        val client = ZLibraryClient(context.applicationContext, origin)
+                        val check = runCatching { client.loginWithTokens(id, key) }
+                        // The website session is valid even if the API check fails, so keep it either way.
+                        if (check.isFailure) client.saveTokens(id, key)
+                        discoveryPrefs.edit().putString("z_library_domain", origin).apply()
+                        zLibraryHost = origin
+                        CookieManager.getInstance().flush()
                         zWebBusy = false
+                        if (check.isSuccess) showZWebLogin = false
+                        else zWebMessage = "Signed in and saved, but Z-Library's API check failed: " + (check.exceptionOrNull()?.message ?: "unknown error")
                     }
                 }
             }) { Text("I'm signed in") } },
