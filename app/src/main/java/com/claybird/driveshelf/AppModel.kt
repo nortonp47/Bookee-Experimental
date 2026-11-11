@@ -70,6 +70,7 @@ object AppModel {
         if (started) return
         started = true
         appCtx = ctx.applicationContext
+        CrashLog.install(appCtx)
         Store.init(appCtx)
         EbookStore.init(appCtx)
         DriveApi.init(appCtx)

@@ -95,13 +95,34 @@ object TorrentEngine {
 
     private fun totalBytes0(total: Long) = total <= 0L
 
+    private val logLines = java.util.concurrent.ConcurrentLinkedDeque<String>()
+
+    /** The most recent session events (listen status, DHT, trackers, errors), newest last. */
+    fun recentLog(): List<String> = logLines.toList()
+
+    private fun log(line: String) {
+        logLines.addLast(line.take(220))
+        while (logLines.size > 40) logLines.pollFirst()
+    }
+
+    private val interesting = listOf(
+        "LISTEN", "TRACKER", "DHT_BOOTSTRAP", "DHT_ERROR", "TORRENT_ERROR", "METADATA", "PORTMAP",
+        "EXTERNAL_IP", "SESSION_ERROR", "FILE_ERROR", "STORAGE", "PEER_ERROR", "TORRENT_CHECKED", "ADD_TORRENT",
+    )
+
     private val alerts = object : AlertListener {
-        override fun types(): IntArray = intArrayOf(AlertType.ADD_TORRENT.swig())
+        override fun types(): IntArray? = null
 
         override fun alert(alert: Alert<*>) {
+            val name = alert.type().name
+            if (interesting.any { name.contains(it) }) log("$name: ${alert.message()}")
             if (alert is AddTorrentAlert) {
-                runCatching { alert.handle().resume() }
-                    .onFailure { lastError = it.message ?: "Could not start torrent." }
+                runCatching {
+                    val handle = alert.handle()
+                    // Take the torrent out of libtorrent's queue management so it is never held back.
+                    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                    handle.resume()
+                }.onFailure { lastError = it.message ?: "Could not start torrent." }
             }
         }
     }
