@@ -8,6 +8,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -29,6 +30,8 @@ data class DiscoveryResult(
     val narrator: String? = null,
     val duration: String? = null,
     val sizeBytes: Long? = null,
+    /** Direct download target (magnet URI or .torrent URL) for providers that offer one. */
+    val downloadUrl: String? = null,
 )
 
 enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE, GUTENBERG }
@@ -79,6 +82,14 @@ class TorznabProvider(
             .addQueryParameter("apikey", apiKey)
             .addQueryParameter("offset", ((query.page - 1) * query.pageSize).toString())
             .addQueryParameter("limit", query.pageSize.toString())
+            .apply {
+                // Newznab categories: 3030 = audiobooks, 7000 = books.
+                when (query.mediaType) {
+                    DiscoveryMediaType.AUDIOBOOK -> addQueryParameter("cat", "3030")
+                    DiscoveryMediaType.EBOOK -> addQueryParameter("cat", "7000")
+                    DiscoveryMediaType.ALL -> Unit
+                }
+            }
             .build()
 
         val request = Request.Builder().url(url).header("Accept", "application/rss+xml, application/xml").build()
@@ -101,7 +112,8 @@ class TorznabProvider(
             val description = item.selectFirst("description")?.text()?.trim()?.takeIf { it.isNotBlank() }
             val size = item.selectFirst("size")?.text()?.toLongOrNull()
                 ?: item.selectFirst("enclosure")?.attr("length")?.toLongOrNull()
-            val attrs = item.select("attr")
+            // Torznab attributes are namespaced (<torznab:attr .../>); a plain "attr" selector misses them.
+            val attrs = item.getElementsByTag("torznab:attr") + item.getElementsByTag("newznab:attr") + item.getElementsByTag("attr")
             fun attr(name: String) = attrs.firstOrNull { it.attr("name").equals(name, true) }?.attr("value")
             val identity = guid.ifBlank { link ?: title }
             DiscoveryResult(
@@ -110,12 +122,49 @@ class TorznabProvider(
                 title = title,
                 description = description,
                 detailUrl = link ?: enclosure,
+                downloadUrl = attr("magneturl")?.takeIf { it.isNotBlank() } ?: enclosure ?: link,
                 format = normalizeFormat(listOfNotNull(attr("type"), title, description).joinToString(" ")).takeIf { it.isNotBlank() },
                 publishedAt = item.selectFirst("pubDate")?.text()?.trim(),
-                sizeBytes = size,
+                sizeBytes = size ?: attr("size")?.toLongOrNull(),
             )
         }
     }
+
+    /**
+     * Turns a search result into something the torrent engine can start: a magnet URI, or a
+     * downloaded .torrent file. Indexers often answer with a redirect straight to a magnet, which
+     * an HTTP client cannot follow, so redirects are walked by hand.
+     */
+    suspend fun resolveTorrent(item: DiscoveryResult, cacheDir: File): TorrentSource = withContext(Dispatchers.IO) {
+        val link = item.downloadUrl ?: throw IOException("The indexer did not provide a download link.")
+        if (link.startsWith("magnet:", ignoreCase = true)) return@withContext TorrentSource.Magnet(link)
+        var current = link.toHttpUrlOrNull() ?: throw IOException("The indexer returned an unusable download link.")
+        val manual = client.newBuilder().followRedirects(false).build()
+        repeat(5) {
+            manual.newCall(Request.Builder().url(current).build()).execute().use { response ->
+                if (response.isRedirect) {
+                    val location = response.header("Location") ?: throw IOException("The indexer redirected without a target.")
+                    if (location.startsWith("magnet:", ignoreCase = true)) return@withContext TorrentSource.Magnet(location)
+                    current = response.request.url.resolve(location) ?: throw IOException("The indexer redirected to an unusable link.")
+                    return@repeat
+                }
+                if (!response.isSuccessful) throw IOException("Indexer returned HTTP ${response.code} for the torrent file.")
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                if (bytes.isEmpty() || bytes[0] != 'd'.code.toByte()) throw IOException("The indexer did not return a .torrent file.")
+                cacheDir.mkdirs()
+                val file = File(cacheDir, "torznab-${System.currentTimeMillis()}.torrent")
+                file.writeBytes(bytes)
+                return@withContext TorrentSource.TorrentFile(file)
+            }
+        }
+        throw IOException("Too many redirects from the indexer.")
+    }
+}
+
+/** What a provider hands the torrent engine after resolving a result. */
+sealed interface TorrentSource {
+    data class Magnet(val uri: String) : TorrentSource
+    data class TorrentFile(val file: File) : TorrentSource
 }
 
 /** Open Library public catalogue search. Results are metadata links, not hosted downloads. */

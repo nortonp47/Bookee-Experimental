@@ -35,8 +35,7 @@ object DriveLibraryImporter {
 
         val expectedSize = localFile.length()
         val bookFolder = DriveApi.findOrCreateBookFolder(rootFolderId, bookTitle)
-        val mime = mimeType(localFile.name)
-        val uploadedId = DriveApi.uploadLocalFile(bookFolder.id, localFile, mime)
+        val uploadedId = uploadOrReuse(bookFolder.id, localFile, mutableSetOf())
 
         if (!DriveApi.verifyUploadedFile(uploadedId, expectedSize)) {
             throw IllegalStateException("Drive upload could not be verified. The local download was kept.")
@@ -65,9 +64,10 @@ object DriveLibraryImporter {
 
         val folder = DriveApi.findOrCreateBookFolder(rootFolderId, bookTitle)
         val verifiedFiles = mutableListOf<File>()
+        val claimed = mutableSetOf<String>()
         localFiles.forEach { file ->
             val expectedSize = file.length()
-            val id = DriveApi.uploadLocalFile(folder.id, file, mimeType(file.name))
+            val id = uploadOrReuse(folder.id, file, claimed)
             if (!DriveApi.verifyUploadedFile(id, expectedSize)) {
                 throw IllegalStateException("Drive could not verify ${file.name}. Local data was retained.")
             }
@@ -83,6 +83,23 @@ object DriveLibraryImporter {
             throw IllegalStateException("Drive copies are verified, but temporary torrent metadata could not be fully removed.")
         }
         DriveBatchImportResult(verifiedFiles.size, folder.id, deleted)
+    }
+
+    /**
+     * Uploads [file] unless the Drive folder already holds a live object with the same name and
+     * byte count (left behind by an earlier attempt that failed part-way). [claimed] tracks Drive
+     * IDs already matched to other files in this batch, so same-named files from different
+     * subfolders of a torrent are never collapsed into one.
+     */
+    private fun uploadOrReuse(folderId: String, file: File, claimed: MutableSet<String>): String {
+        val size = file.length()
+        val existing = DriveApi.listChildren(folderId).firstOrNull {
+            !it.isFolder && it.name == file.name && it.size == size && it.id !in claimed &&
+                DriveApi.verifyUploadedFile(it.id, size)
+        }
+        val id = existing?.id ?: DriveApi.uploadLocalFile(folderId, file, mimeType(file.name))
+        claimed += id
+        return id
     }
 
     fun isSupportedBookFile(file: File): Boolean {
