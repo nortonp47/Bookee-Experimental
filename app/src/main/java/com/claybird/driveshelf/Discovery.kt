@@ -31,7 +31,7 @@ data class DiscoveryResult(
     val sizeBytes: Long? = null,
 )
 
-enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX }
+enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE }
 
 data class DiscoveryQuery(
     val text: String,
@@ -242,6 +242,48 @@ class LibriVoxProvider(
                     format = "Audiobook",
                     language = item.optString("language").takeIf { it.isNotBlank() },
                     duration = item.optString("totaltime").takeIf { it.isNotBlank() },
+                )
+            }
+        }
+    }
+}
+
+
+class InternetArchiveProvider(
+    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(25, TimeUnit.SECONDS).build(),
+) : DiscoveryProvider {
+    override val source = DiscoverySource.INTERNET_ARCHIVE
+
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        val url = "https://archive.org/advancedsearch.php".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("q", "(title:(" + query.text + ") OR creator:(" + query.text + ")) AND mediatype:(audio OR data)")
+            .addQueryParameter("fl[]", "identifier")
+            .addQueryParameter("fl[]", "title")
+            .addQueryParameter("fl[]", "creator")
+            .addQueryParameter("fl[]", "description")
+            .addQueryParameter("fl[]", "year")
+            .addQueryParameter("rows", query.pageSize.toString())
+            .addQueryParameter("page", query.page.toString())
+            .addQueryParameter("output", "json")
+            .build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Internet Archive returned HTTP " + response.code + ".")
+            val root = JSONObject(response.body?.string().orEmpty())
+            val docs = root.optJSONObject("response")?.optJSONArray("docs") ?: return@withContext emptyList()
+            (0 until docs.length()).mapNotNull { index ->
+                val item = docs.optJSONObject(index) ?: return@mapNotNull null
+                val id = item.optString("identifier").trim()
+                val title = item.optString("title").trim()
+                if (id.isBlank() || title.isBlank()) return@mapNotNull null
+                DiscoveryResult(
+                    id = "archive:" + id,
+                    source = source,
+                    title = title,
+                    author = item.optString("creator").takeIf { it.isNotBlank() },
+                    description = item.optString("description").takeIf { it.isNotBlank() },
+                    detailUrl = "https://archive.org/details/" + id,
+                    publishedAt = item.optString("year").takeIf { it.isNotBlank() },
                 )
             }
         }
