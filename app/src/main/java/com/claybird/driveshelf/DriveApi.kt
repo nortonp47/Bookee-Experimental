@@ -8,6 +8,9 @@ import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import java.io.File
 import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
@@ -227,6 +230,73 @@ object DriveApi {
             }
         }
         if (!tmp.renameTo(dest)) { tmp.copyTo(dest, overwrite = true); tmp.delete() }
+    }
+
+    /** Finds an existing book folder by exact name anywhere in the configured library tree (up to 4 levels),
+     * or creates it at the library root. Audiobook parts and ebooks therefore share one book folder. */
+    fun findOrCreateBookFolder(rootId: String, bookTitle: String): DriveItem {
+        val wanted = bookTitle.trim()
+        require(wanted.isNotEmpty()) { "Book title cannot be blank." }
+        val queue = ArrayDeque<Pair<String, Int>>()
+        queue.add(rootId to 0)
+        val visited = HashSet<String>()
+        while (queue.isNotEmpty()) {
+            val (parent, depth) = queue.removeFirst()
+            if (!visited.add(parent)) continue
+            val folders = listChildren(parent).filter { it.isFolder }
+            folders.firstOrNull { it.name.trim().equals(wanted, ignoreCase = true) }?.let { return it }
+            if (depth < 4) folders.forEach { queue.add(it.id to depth + 1) }
+        }
+        return createFolder(rootId, wanted)
+    }
+
+    /** Creates a book folder in Drive. */
+    fun createFolder(parentId: String, name: String): DriveItem {
+        val meta = JSONObject().put("name", name).put("mimeType", FOLDER).put("parents", JSONArray().put(parentId))
+        val req = Request.Builder().url("$BASE/files?fields=id,name,mimeType&supportsAllDrives=true")
+            .header("X-Bookee-Write", "1")
+            .post(meta.toString().toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw IOException("Could not create the book folder in Drive (" + r.code + "): " + text.take(160))
+            val o = JSONObject(text)
+            return DriveItem(o.getString("id"), o.getString("name"), o.getString("mimeType"), 0L)
+        }
+    }
+
+    /** Streams a large local file to Drive; the caller retains ownership of the local source. */
+    fun uploadLocalFile(parentId: String, file: File, mime: String): String {
+        require(file.isFile && file.length() > 0L) { "The download is missing or empty." }
+        val metadata = JSONObject().put("name", file.name).put("parents", JSONArray().put(parentId)).toString()
+        val init = Request.Builder()
+            .url("$UPLOAD/files?uploadType=resumable&fields=id&supportsAllDrives=true")
+            .header("X-Bookee-Write", "1")
+            .header("X-Upload-Content-Type", mime)
+            .header("X-Upload-Content-Length", file.length().toString())
+            .post(metadata.toRequestBody("application/json".toMediaType())).build()
+        val sessionUrl = client.newCall(init).execute().use { r ->
+            val body = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw IOException("Could not start Drive upload (" + r.code + "): " + body.take(160))
+            r.header("Location") ?: throw IOException("Drive did not return an upload session.")
+        }
+        val uploadClient = client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS).writeTimeout(0, TimeUnit.MILLISECONDS).build()
+        val request = Request.Builder().url(sessionUrl).header("X-Bookee-Write", "1")
+            .put(file.asRequestBody(mime.toMediaTypeOrNull())).build()
+        uploadClient.newCall(request).execute().use { r ->
+            val body = r.body?.string().orEmpty()
+            if (r.code != 200 && r.code != 201) throw IOException("Drive upload failed (" + r.code + "): " + body.take(160))
+            return JSONObject(body).optString("id").takeIf { it.isNotBlank() }
+                ?: throw IOException("Drive completed the upload but returned no file ID.")
+        }
+    }
+
+    /** Verifies the Drive object and byte count before the local copy may be deleted. */
+    fun verifyUploadedFile(fileId: String, expectedSize: Long): Boolean {
+        val url = "$BASE/files/$fileId".toHttpUrl().newBuilder().addQueryParameter("fields", "id,size,trashed")
+            .addQueryParameter("supportsAllDrives", "true").build()
+        val item = getJson(url.toString())
+        return item.optString("id") == fileId && !item.optBoolean("trashed", false) &&
+            item.optString("size").toLongOrNull() == expectedSize
     }
 
     /** Creates a new file in a Drive folder (never overwrites or deletes anything). Returns the new file id. */
