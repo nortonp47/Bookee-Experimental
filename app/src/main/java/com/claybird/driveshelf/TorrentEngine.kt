@@ -22,6 +22,7 @@ object TorrentEngine {
     private val lock = Any()
     @Volatile private var session: SessionManager? = null
     @Volatile private var downloadDirectory: File? = null
+    private val torrentFolders = java.util.concurrent.ConcurrentHashMap<String, File>()
 
     @Volatile var lastError: String? = null
         private set
@@ -108,7 +109,12 @@ object TorrentEngine {
         require(value.startsWith("magnet:?", ignoreCase = true)) { "This is not a valid magnet link." }
         start(context)
         val manager = checkNotNull(session) { "Torrent session did not start." }
-        manager.download(value, checkNotNull(downloadDirectory), torrent_flags_t())
+        val hash = Regex("(?i)xt=urn:btih:([a-f0-9]{40})").find(value)?.groupValues?.get(1)?.lowercase()
+            ?: throw IllegalArgumentException("This magnet link must contain a hexadecimal BitTorrent info hash.")
+        val folder = File(checkNotNull(downloadDirectory), hash)
+        check(folder.exists() || folder.mkdirs()) { "Could not create this torrent's temporary folder." }
+        torrentFolders[hash] = folder
+        manager.download(value, folder, torrent_flags_t())
     }
 
     fun addTorrentFile(context: Context, torrentFile: File) {
@@ -117,7 +123,15 @@ object TorrentEngine {
         }
         start(context)
         val manager = checkNotNull(session) { "Torrent session did not start." }
-        manager.download(TorrentInfo(torrentFile), checkNotNull(downloadDirectory))
+        val info = TorrentInfo(torrentFile)
+        val hash = info.infoHash().toString().lowercase()
+        val folder = File(checkNotNull(downloadDirectory), hash)
+        check(folder.exists() || folder.mkdirs()) { "Could not create this torrent's temporary folder." }
+        torrentFolders[hash] = folder
+        val metadataCopy = File(folder, torrentFile.name)
+        if (torrentFile.absolutePath != metadataCopy.absolutePath) torrentFile.copyTo(metadataCopy, overwrite = true)
+        manager.download(info, folder)
+        if (torrentFile.absolutePath != metadataCopy.absolutePath) torrentFile.delete()
     }
 
     fun pauseAll() {
@@ -128,6 +142,19 @@ object TorrentEngine {
         session?.resume()
     }
 
+    fun pauseTorrent(id: String): Boolean {
+        val manager = session ?: return false
+        return runCatching {
+            val handles = manager.swig().get_torrents()
+            (0 until handles.size().toInt()).firstNotNullOfOrNull { index ->
+                val handle = TorrentHandle(handles.get(index.toLong()))
+                if (handle.infoHash().toString().equals(id, true)) handle else null
+            }?.let { it.pause(); true } ?: false
+        }.getOrDefault(false)
+    }
+
+    fun folderForTorrent(id: String): File? = torrentFolders[id]
+
     fun isRunning(): Boolean = session?.isRunning == true
 
     /** Stops the native session. Completed files are intentionally left on disk. */
@@ -135,6 +162,7 @@ object TorrentEngine {
         synchronized(lock) {
             val manager = session ?: return
             session = null
+            torrentFolders.clear()
             manager.removeListener(alerts)
             manager.stop()
         }

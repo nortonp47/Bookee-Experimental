@@ -110,7 +110,7 @@ class TorznabProvider(
                 title = title,
                 description = description,
                 detailUrl = link ?: enclosure,
-                format = attr("type"),
+                format = normalizeFormat(listOfNotNull(attr("type"), title, description).joinToString(" ")).takeIf { it.isNotBlank() },
                 publishedAt = item.selectFirst("pubDate")?.text()?.trim(),
                 sizeBytes = size,
             )
@@ -191,7 +191,7 @@ class LibriVoxProvider(
                     coverUrl = item.optString("url_librivox").takeIf { it.isNotBlank() },
                     detailUrl = item.optString("url_text_source").takeIf { it.startsWith("http") }
                         ?: item.optString("url_librivox").takeIf { it.startsWith("http") },
-                    format = "Audiobook",
+                    format = null,
                     language = item.optString("language").takeIf { it.isNotBlank() },
                     duration = item.optString("totaltime").takeIf { it.isNotBlank() },
                 )
@@ -276,7 +276,7 @@ class GutendexProvider(
                         (0 until minOf(subjects.length(), 3)).joinToString(", ") { subjects.optString(it) }
                     },
                     detailUrl = "https://www.gutenberg.org/ebooks/" + id,
-                    format = "Public-domain ebook",
+                    format = gutendexFormats(item.optJSONObject("formats")),
                     language = languages?.optString(0),
                 )
             }
@@ -284,6 +284,25 @@ class GutendexProvider(
     }
 }
 
+
+private fun gutendexFormats(formats: JSONObject?): String? {
+    if (formats == null) return null
+    val found = mutableListOf<String>()
+    val keys = formats.keys()
+    while (keys.hasNext()) {
+        val mime = keys.next().lowercase()
+        val extension = when {
+            "epub" in mime -> "EPUB"
+            "pdf" in mime -> "PDF"
+            "kindle" in mime || "mobipocket" in mime -> "MOBI"
+            "plain" in mime -> "TXT"
+            "html" in mime -> "HTML"
+            else -> null
+        }
+        if (extension != null && extension !in found) found += extension
+    }
+    return found.takeIf { it.isNotEmpty() }?.joinToString(", ")
+}
 
 private fun normalizeFormat(raw: String): String {
     val value = raw.trim()

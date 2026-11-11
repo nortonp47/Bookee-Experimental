@@ -10,6 +10,13 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class TorrentDownloadService : Service() {
     companion object {
@@ -23,9 +30,58 @@ class TorrentDownloadService : Service() {
         private const val NOTIFICATION_ID = 4102
     }
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val importing = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val retryAfter = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        AppModel.init(applicationContext)
+        serviceScope.launch {
+            while (isActive) {
+                runCatching { processCompletedTorrents() }
+                delay(2_000)
+            }
+        }
+    }
+
+    private suspend fun processCompletedTorrents() {
+        val now = System.currentTimeMillis()
+        TorrentEngine.snapshots().filter { it.isComplete }.forEach { torrent ->
+            if (importing.contains(torrent.id) || (retryAfter[torrent.id] ?: 0L) > now) return@forEach
+            val folder = TorrentEngine.folderForTorrent(torrent.id) ?: return@forEach
+            if (!folder.exists() || !importing.add(torrent.id)) return@forEach
+            try {
+                TorrentEngine.pauseTorrent(torrent.id)
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID, notification("Uploading ${torrent.name} to Google Drive…")
+                )
+                delay(1_500)
+                val candidates = folder.walkTopDown().filter { file ->
+                    DriveLibraryImporter.isSupportedBookFile(file) &&
+                        !file.name.contains("sample", ignoreCase = true) &&
+                        !file.parentFile?.name.orEmpty().contains("sample", ignoreCase = true)
+                }.toList()
+                if (candidates.isEmpty()) throw IllegalStateException("No supported audiobook or ebook files were found.")
+                val rootId = Store.rootId?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Choose your Google Drive library folder before automatic uploads.")
+                val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
+                    ?: throw IllegalStateException("Torrent title is not available yet.")
+                val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder)
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID, notification("${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
+                )
+                retryAfter.remove(torrent.id)
+            } catch (e: Exception) {
+                retryAfter[torrent.id] = System.currentTimeMillis() + 60_000L
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID, notification("Drive upload pending: ${e.message ?: "local files kept"}")
+                )
+            } finally {
+                importing.remove(torrent.id)
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -58,6 +114,7 @@ class TorrentDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        serviceScope.cancel()
         TorrentEngine.stop()
         super.onDestroy()
     }

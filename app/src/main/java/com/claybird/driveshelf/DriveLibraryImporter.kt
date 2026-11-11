@@ -11,6 +11,12 @@ data class DriveImportResult(
     val localFileDeleted: Boolean,
 )
 
+data class DriveBatchImportResult(
+    val uploadedCount: Int,
+    val bookFolderId: String,
+    val localFilesDeleted: Int,
+)
+
 /**
  * Moves a completed download into Bookee's Drive library.
  *
@@ -39,6 +45,52 @@ object DriveLibraryImporter {
         // Never delete the only copy if filesystem cleanup itself fails.
         val deleted = localFile.delete()
         DriveImportResult(uploadedId, bookFolder.id, deleted)
+    }
+
+    /**
+     * Upload every part of a multi-file book into one Drive folder. Nothing is deleted
+     * until all remote objects have been confirmed with the expected byte count.
+     */
+    suspend fun uploadBatchAndCleanup(
+        rootFolderId: String,
+        bookTitle: String,
+        localFiles: List<File>,
+        cleanupDirectory: File? = null,
+    ): DriveBatchImportResult = withContext(Dispatchers.IO) {
+        require(bookTitle.isNotBlank()) { "A book title is required." }
+        require(localFiles.isNotEmpty()) { "No book files were found to upload." }
+        require(localFiles.all { it.isFile && it.length() > 0L }) {
+            "One or more book files are missing or empty. Local data was retained."
+        }
+
+        val folder = DriveApi.findOrCreateBookFolder(rootFolderId, bookTitle)
+        val verifiedFiles = mutableListOf<File>()
+        localFiles.forEach { file ->
+            val expectedSize = file.length()
+            val id = DriveApi.uploadLocalFile(folder.id, file, mimeType(file.name))
+            if (!DriveApi.verifyUploadedFile(id, expectedSize)) {
+                throw IllegalStateException("Drive could not verify ${file.name}. Local data was retained.")
+            }
+            verifiedFiles += file
+        }
+
+        var deleted = 0
+        verifiedFiles.forEach { if (it.delete()) deleted++ }
+        if (deleted != verifiedFiles.size) {
+            throw IllegalStateException("Drive copies are verified, but some local files could not be deleted. Torrent data was retained.")
+        }
+        if (cleanupDirectory?.exists() == true && !cleanupDirectory.deleteRecursively()) {
+            throw IllegalStateException("Drive copies are verified, but temporary torrent metadata could not be fully removed.")
+        }
+        DriveBatchImportResult(verifiedFiles.size, folder.id, deleted)
+    }
+
+    fun isSupportedBookFile(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0L) return false
+        return file.extension.lowercase(Locale.ROOT) in setOf(
+            "m4b", "mp3", "m4a", "aac", "flac", "ogg", "oga", "opus", "wav", "wma",
+            "epub", "pdf", "mobi", "azw", "azw3", "prc", "fb2", "cbz", "cbr", "txt"
+        )
     }
 
     private fun mimeType(name: String): String = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
