@@ -118,59 +118,6 @@ class TorznabProvider(
     }
 }
 
-/**
- * Z-Library is accessed through a separately hosted adapter because the upstream project
- * is a Python client and requires user-provided account credentials. Do not embed those
- * credentials in the Android APK. The adapter contract will be wired once its deployment
- * URL and authentication strategy are configured.
- */
-class ZLibraryProvider(
-    private val adapterBaseUrl: String,
-    private val adapterToken: String? = null,
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .callTimeout(25, TimeUnit.SECONDS)
-        .build(),
-) : DiscoveryProvider {
-    override val source = DiscoverySource.Z_LIBRARY
-
-    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
-        val base = adapterBaseUrl.toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("The Z-Library adapter URL is not a valid URL.")
-        val url = base.newBuilder()
-            .addPathSegments("v1/search")
-            .addQueryParameter("q", query.text)
-            .addQueryParameter("page", query.page.toString())
-            .addQueryParameter("limit", query.pageSize.toString())
-            .build()
-        val requestBuilder = Request.Builder().url(url).get().header("Accept", "application/json")
-        adapterToken?.takeIf { it.isNotBlank() }?.let { requestBuilder.header("Authorization", "Bearer $it") }
-        client.newCall(requestBuilder.build()).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Z-Library adapter returned HTTP ${response.code}.")
-            val payload = JSONObject(response.body?.string().orEmpty())
-            val items = payload.optJSONArray("items") ?: payload.optJSONArray("books")
-                ?: return@withContext emptyList()
-            (0 until items.length()).mapNotNull { index ->
-                val item = items.optJSONObject(index) ?: return@mapNotNull null
-                val title = item.optString("title").trim()
-                if (title.isBlank()) return@mapNotNull null
-                DiscoveryResult(
-                    id = "zlibrary:${item.optString("id").ifBlank { title }}",
-                    source = source,
-                    title = title,
-                    author = item.optString("author").takeIf { it.isNotBlank() },
-                    description = item.optString("description").takeIf { it.isNotBlank() },
-                    coverUrl = item.optString("coverUrl").takeIf { it.isNotBlank() },
-                    detailUrl = item.optString("detailUrl").takeIf { it.isNotBlank() },
-                    format = item.optString("format").takeIf { it.isNotBlank() },
-                    language = item.optString("language").takeIf { it.isNotBlank() },
-                    publishedAt = item.optString("publishedAt").takeIf { it.isNotBlank() },
-                )
-            }
-        }
-    }
-}
-
-
 /** Open Library public catalogue search. Results are metadata links, not hosted downloads. */
 class OpenLibraryProvider(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
