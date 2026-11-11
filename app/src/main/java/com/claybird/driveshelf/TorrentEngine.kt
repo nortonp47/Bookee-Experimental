@@ -53,13 +53,16 @@ object TorrentEngine {
                 runCatching {
                     val handle = TorrentHandle(native)
                     val status = handle.status()
-                    val name = status.name().takeIf { it.isNotBlank() } ?: "Fetching torrent metadata…"
+                    val infoHash = handle.infoHash().toString()
+                    // libtorrent names a magnet by its hash until metadata arrives (when the link has no dn=).
+                    val name = status.name().takeIf { it.isNotBlank() && !it.equals(infoHash, true) }
+                        ?: "Fetching torrent metadata…"
                     val total = status.totalWanted().coerceAtLeast(0L)
                     val done = status.totalWantedDone().coerceAtLeast(0L)
                     val complete = status.isSeeding() || status.isFinished()
                     val paused = status.flags().and_(TorrentFlags.PAUSED).non_zero()
                     DownloadSnapshot(
-                        id = handle.infoHash().toString(),
+                        id = infoHash,
                         name = name,
                         progress = if (total > 0L) (done.toFloat() / total).coerceIn(0f, 1f) else status.progress().coerceIn(0f, 1f),
                         totalBytes = total,
@@ -71,6 +74,7 @@ object TorrentEngine {
                             status.isSeeding() -> "Seeding"
                             complete -> "Complete"
                             paused -> "Paused"
+                            totalBytes0(total) && status.numPeers() == 0 -> "Looking for peers…"
                             else -> status.state().toString().replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         },
                         isPaused = paused,
@@ -83,6 +87,8 @@ object TorrentEngine {
             emptyList()
         }
     }
+
+    private fun totalBytes0(total: Long) = total <= 0L
 
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(AlertType.ADD_TORRENT.swig())
