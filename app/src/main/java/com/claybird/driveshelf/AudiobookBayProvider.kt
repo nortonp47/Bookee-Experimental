@@ -52,7 +52,7 @@ class AudiobookBayProvider(
             val titleLink = post.selectFirst("div.postTitle h2 a") ?: return@mapNotNull null
             val title = titleLink.text().trim()
             val detailUrl = titleLink.absUrl("href").ifBlank { titleLink.attr("href") }
-            val slug = detailUrl.substringAfter("/audio-books/").trim('/').substringBefore('?')
+            val slug = detailUrl.toHttpUrlOrNull()?.encodedPath?.trim('/').orEmpty()
             if (title.isBlank() || slug.isBlank()) return@mapNotNull null
             val info = post.select(".postInfo").text()
             val cover = post.selectFirst(".postContent img")?.absUrl("src")
@@ -74,24 +74,40 @@ class AudiobookBayProvider(
 
     suspend fun magnetFor(result: DiscoveryResult): String = withContext(Dispatchers.IO) {
         require(result.source == DiscoverySource.AUDIOBOOK_BAY) { "This result is not from AudiobookBay." }
-        val slug = result.id.removePrefix("abb:")
-        require(slug.isNotBlank() && slug != result.id) { "AudiobookBay result is missing its listing ID." }
-        val html = getHtml("${baseUrl.trimEnd('/')}/audio-books/$slug/")
+        val path = result.id.removePrefix("abb:").trim('/')
+        require(path.isNotBlank() && path != result.id) { "AudiobookBay result is missing its listing ID." }
+        // Prefer the listing's own URL; the path form is only a fallback (old saved ids were bare slugs).
+        val pageUrl = result.detailUrl?.takeIf { it.startsWith("http") }
+            ?: if ("/" in path) "${baseUrl.trimEnd('/')}/$path/" else "${baseUrl.trimEnd('/')}/abss/$path/"
+        val html = getHtml(pageUrl)
         val document = Jsoup.parse(html, baseUrl)
+
+        // 1. The page's own magnet link, if it exposes one.
+        document.select("a[href^=magnet:]").firstOrNull()?.attr("href")?.takeIf { it.contains("xt=urn:btih:", true) }
+            ?.let { return@withContext it }
+
+        // 2. Otherwise build it from the info hash and tracker rows.
         val title = document.selectFirst(".postTitle h1")?.text()?.trim().orEmpty().ifBlank { result.title }
         var hash = ""
         val trackers = mutableListOf<String>()
-        document.select(".postContent table tr").forEach { row ->
-            val label = row.select("td").firstOrNull()?.text()?.trim().orEmpty()
-            val value = row.select("td").lastOrNull()?.text()?.trim().orEmpty()
-            when (label) {
-                "Info Hash:" -> hash = value
-                "Tracker:" -> trackers += value.split(Regex("\\s+")).filter { it.startsWith("udp://") || it.startsWith("http://") || it.startsWith("https://") }
+        document.select("tr").forEach { row ->
+            val cells = row.select("td")
+            val label = cells.firstOrNull()?.text()?.trim().orEmpty()
+            val value = cells.lastOrNull()?.text()?.trim().orEmpty()
+            when {
+                label.contains("info hash", ignoreCase = true) -> hash = value
+                label.contains("tracker", ignoreCase = true) ->
+                    trackers += value.split(Regex("\\s+")).filter { it.startsWith("udp://") || it.startsWith("http://") || it.startsWith("https://") }
             }
         }
-        if (hash.isBlank()) throw IOException("AudiobookBay listing did not expose a torrent info hash.")
+        if (hash.isBlank()) {
+            hash = Regex("(?i)info\\s*hash[^a-f0-9]{0,200}([a-f0-9]{40})").find(document.text())?.groupValues?.get(1).orEmpty()
+        }
+        hash = hash.trim().lowercase()
+        if (!Regex("[a-f0-9]{40}").matches(hash)) throw IOException("AudiobookBay listing did not expose a torrent info hash.")
         val magnet = StringBuilder("magnet:?xt=urn:btih:$hash&dn=${URLEncoder.encode(title, "UTF-8")}")
-        trackers.forEach { tracker -> magnet.append("&tr=").append(URLEncoder.encode(tracker, "UTF-8")) }
+        val allTrackers = trackers.ifEmpty { DEFAULT_TRACKERS }
+        allTrackers.forEach { tracker -> magnet.append("&tr=").append(URLEncoder.encode(tracker, "UTF-8")) }
         magnet.toString()
     }
 
@@ -151,6 +167,13 @@ const val DEFAULT_ABB_HOST = "https://audiobookbay.lu"
  * Accepts a bare host ("audiobookbay.lu") or a URL. Always returns an https:// base without a
  * trailing slash: Android blocks cleartext http, and a scheme-less host would be loaded as http.
  */
+private val DEFAULT_TRACKERS = listOf(
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+)
+
 fun normalizeAbbHost(raw: String?): String {
     val value = raw.orEmpty().trim().trimEnd('/')
     if (value.isEmpty()) return DEFAULT_ABB_HOST
