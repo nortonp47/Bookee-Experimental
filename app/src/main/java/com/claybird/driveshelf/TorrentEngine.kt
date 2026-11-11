@@ -55,7 +55,7 @@ object TorrentEngine {
                     val total = status.totalWanted().coerceAtLeast(0L)
                     val done = status.totalWantedDone().coerceAtLeast(0L)
                     val complete = status.isSeeding() || status.isFinished()
-                    val paused = status.flags().and_(TorrentFlags.PAUSED).nonZero()
+                    val paused = status.flags().and_(TorrentFlags.PAUSED).non_zero()
                     DownloadSnapshot(
                         id = handle.infoHash().toString(),
                         name = name,
