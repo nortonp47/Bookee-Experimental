@@ -89,7 +89,7 @@ class ZLibraryClient(
             query = mapOf("message" to query.text),
         )
         val books = root.optJSONArray("books") ?: root.optJSONObject("data")?.optJSONArray("books")
-            ?: return@withContext emptyList()
+            ?: throw IOException("Z-Library search returned an unexpected reply: " + root.toString().take(200))
         (0 until books.length()).mapNotNull { index ->
             val book = books.optJSONObject(index) ?: return@mapNotNull null
             val title = book.optString("title").trim()
