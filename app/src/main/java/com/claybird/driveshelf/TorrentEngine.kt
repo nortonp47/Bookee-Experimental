@@ -4,6 +4,7 @@ import android.content.Context
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.TorrentInfo
+import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
@@ -24,6 +25,59 @@ object TorrentEngine {
 
     @Volatile var lastError: String? = null
         private set
+
+    data class DownloadSnapshot(
+        val id: String,
+        val name: String,
+        val progress: Float,
+        val totalBytes: Long,
+        val downloadedBytes: Long,
+        val downloadRate: Long,
+        val uploadRate: Long,
+        val peers: Int,
+        val status: String,
+        val isPaused: Boolean,
+        val isComplete: Boolean,
+    )
+
+    fun snapshots(): List<DownloadSnapshot> {
+        val manager = session ?: return emptyList()
+        return runCatching {
+            val handles = manager.swig().get_torrents()
+            (0 until handles.size().toInt()).mapNotNull { index ->
+                val native = handles.get(index.toLong())
+                runCatching {
+                    val handle = TorrentHandle(native)
+                    val status = handle.status()
+                    val name = status.name().takeIf { it.isNotBlank() } ?: "Fetching torrent metadata…"
+                    val total = status.totalWanted().coerceAtLeast(0L)
+                    val done = status.totalWantedDone().coerceAtLeast(0L)
+                    val complete = status.isSeeding() || status.isFinished()
+                    DownloadSnapshot(
+                        id = handle.infoHash().toString(),
+                        name = name,
+                        progress = if (total > 0L) (done.toFloat() / total).coerceIn(0f, 1f) else status.progress().coerceIn(0f, 1f),
+                        totalBytes = total,
+                        downloadedBytes = done,
+                        downloadRate = status.downloadRate().toLong(),
+                        uploadRate = status.uploadRate().toLong(),
+                        peers = status.numPeers(),
+                        status = when {
+                            status.isSeeding() -> "Seeding"
+                            complete -> "Complete"
+                            status.isPaused() -> "Paused"
+                            else -> status.state().toString().replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
+                        },
+                        isPaused = status.isPaused(),
+                        isComplete = complete,
+                    )
+                }.getOrNull()
+            }.sortedWith(compareBy<DownloadSnapshot> { it.isComplete }.thenBy { it.name.lowercase() })
+        }.getOrElse {
+            lastError = it.message ?: "Could not read torrent status."
+            emptyList()
+        }
+    }
 
     private val alerts = object : AlertListener {
         override fun types(): IntArray = intArrayOf(AlertType.ADD_TORRENT.swig())
