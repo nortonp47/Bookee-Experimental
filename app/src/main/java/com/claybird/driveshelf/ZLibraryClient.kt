@@ -32,6 +32,7 @@ class ZLibraryClient(
         .build(),
 ) {
     private val domain: String = normalizeDomain(domain) ?: DEFAULT_DOMAIN
+    private val appContext: Context = context.applicationContext
 
     private val prefs by lazy {
         val masterKey = MasterKey.Builder(context.applicationContext)
@@ -122,32 +123,71 @@ class ZLibraryClient(
         require(result.source == DiscoverySource.Z_LIBRARY) { "This result is not from Z-Library." }
         val parts = result.id.removePrefix("zlibrary:").split(":", limit = 2)
         require(parts.size == 2) { "The Z-Library result is missing its book identifier." }
-        val metadata = requestJson("/eapi/book/${parts[0]}/${parts[1]}/file")
-        val fileInfo = metadata.optJSONObject("file") ?: throw IOException("Z-Library did not return file information.")
-        val downloadUrl = fileInfo.optString("downloadLink").takeIf { it.startsWith("https://") }
-            ?: throw IOException("Z-Library did not return a valid download link.")
-        val rawName = buildString {
-            append(fileInfo.optString("description").ifBlank { result.title })
-            result.author?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
-            fileInfo.optString("extension").takeIf { it.isNotBlank() }?.let { append(".$it") }
+        val cookies = mapOf(
+            "remix_userid" to prefs.getString("remix_userid", "").orEmpty(),
+            "remix_userkey" to prefs.getString("remix_userkey", "").orEmpty(),
+        )
+        var apiFailure: String? = null
+        // 1. The API's file endpoint, which returns a ready download link.
+        var apiLink: String? = null
+        var apiName: String? = null
+        try {
+            val metadata = requestJson("/eapi/book/${parts[0]}/${parts[1]}/file")
+            val fileInfo = metadata.optJSONObject("file") ?: throw IOException("Z-Library did not return file information.")
+            apiLink = fileInfo.optString("downloadLink").takeIf { it.startsWith("https://") }
+            apiName = buildString {
+                append(fileInfo.optString("description").ifBlank { result.title })
+                result.author?.takeIf { it.isNotBlank() }?.let { append(" ($it)") }
+                fileInfo.optString("extension").takeIf { it.isNotBlank() }?.let { append(".$it") }
+            }
+        } catch (e: IOException) {
+            apiFailure = e.message
         }
-        val safeName = rawName.map { ch -> if (ch in """\/:*?"<>|""") '_' else ch }.joinToString("").take(180)
-        val url = downloadUrl.toHttpUrlOrNull() ?: throw IOException("Invalid download URL.")
-        val request = Request.Builder().url(url).get()
-            .header("User-Agent", USER_AGENT)
-            .build()
         targetDirectory.mkdirs()
-        val destination = File(targetDirectory, safeName.ifBlank { "book-download" })
-        http.newCall(request).execute().use { response ->
+        if (apiLink != null) {
+            runCatching { saveFile(apiLink, null, null, null, apiName.orEmpty(), result, targetDirectory) }
+                .onSuccess { return@withContext it }
+                .onFailure { apiFailure = it.message }
+        }
+        // 2. The book page's own /dl/ link, read in the same browser engine that signs in.
+        val pageUrl = result.detailUrl ?: "${domain.trimEnd('/')}/book/${parts[0]}/${parts[1]}"
+        val dl = ZLibraryWebFetch.findDownloadLink(appContext, domain, pageUrl, cookies)
+            ?: throw IOException("Could not find a download link on the Z-Library book page" +
+                (apiFailure?.let { " (API: ${it.take(160)})" } ?: "") + ". The daily download limit may be used up.")
+        val target = ZLibraryWebFetch.resolveDownload(appContext, domain, dl, cookies)
+        saveFile(target.url, target.userAgent, target.cookie, target.contentDisposition, "", result, targetDirectory)
+    }
+
+    private fun saveFile(
+        url: String,
+        userAgent: String?,
+        cookie: String?,
+        contentDisposition: String?,
+        nameHint: String,
+        result: DiscoveryResult,
+        targetDirectory: File,
+    ): File {
+        val httpUrl = url.toHttpUrlOrNull() ?: throw IOException("Invalid download URL.")
+        val builder = Request.Builder().url(httpUrl).get().header("User-Agent", userAgent ?: USER_AGENT)
+        if (!cookie.isNullOrBlank()) builder.header("Cookie", cookie)
+        http.newCall(builder.build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("Z-Library file server returned HTTP ${response.code}.")
             val body = response.body ?: throw IOException("Z-Library returned an empty file.")
+            val headerName = Regex("filename\\*?=(?:UTF-8'')?\"?([^\";]+)\"?", RegexOption.IGNORE_CASE)
+                .find(contentDisposition ?: response.header("Content-Disposition").orEmpty())?.groupValues?.get(1)
+                ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+            val rawName = headerName?.takeIf { it.isNotBlank() }
+                ?: nameHint.takeIf { it.isNotBlank() }
+                ?: (result.title + (result.format?.let { ".${it.lowercase()}" } ?: ""))
+            val safeName = rawName.map { ch -> if (ch in """\/:*?"<>|""") '_' else ch }.joinToString("").take(180)
+            val destination = File(targetDirectory, safeName.ifBlank { "book-download" })
             body.byteStream().use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
+            if (!destination.exists() || destination.length() == 0L) {
+                destination.delete()
+                throw IOException("The downloaded file was empty.")
+            }
+            return destination
         }
-        if (!destination.exists() || destination.length() == 0L) {
-            destination.delete()
-            throw IOException("The downloaded file was empty.")
-        }
-        destination
     }
 
     /** The host answered with a wall, a redirect loop, a non-JSON page, or was unreachable. */
@@ -182,11 +222,36 @@ class ZLibraryClient(
         tryHost(domain)?.let { return it }
         // The website domain can be walled while other API domains answer; ask the API which ones exist.
         for (host in discoverHosts() + FALLBACK_DOMAINS) tryHost(host)?.let { return it }
-        throw IOException(
-            "Z-Library blocked the request on every domain tried (" +
-                tried.joinToString { it.removePrefix("https://") } + "). Last error: " + last?.message,
-            last,
-        )
+        // The guard lets a real browser engine through even when plain HTTP is refused.
+        val form = (body as? FormBody)?.let { fb -> (0 until fb.size).associate { fb.name(it) to fb.value(it) } }
+        val pathAndQuery = "/" + path.removePrefix("/") + if (query.isEmpty()) "" else
+            "?" + query.entries.joinToString("&") {
+                java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
+            }
+        val id = userId ?: prefs.getString("remix_userid", null)
+        val key = userKey ?: prefs.getString("remix_userkey", null)
+        val cookies = if (sendAuth && !id.isNullOrBlank() && !key.isNullOrBlank())
+            mapOf("remix_userid" to id, "remix_userkey" to key) else emptyMap()
+        val webReply = try {
+            kotlinx.coroutines.runBlocking { ZLibraryWebFetch.fetch(appContext, domain, pathAndQuery, form, cookies) }
+        } catch (e: Exception) {
+            throw IOException(
+                "Z-Library blocked direct requests (" + tried.joinToString { it.removePrefix("https://") } +
+                    ": " + last?.message + ") and the browser-engine retry failed: " + (e.message ?: e.javaClass.simpleName),
+                e,
+            )
+        }
+        val json = try { JSONObject(webReply.body) } catch (e: Exception) {
+            throw IOException(
+                "Z-Library answered the browser-engine request with HTTP ${webReply.status} and a non-JSON page: " +
+                    webReply.body.take(120).replace(Regex("\\s+"), " ") + " (direct: " + last?.message + ")",
+            )
+        }
+        if (json.has("success") && !isSuccess(json.opt("success"))) {
+            val detail = json.optString("message").ifBlank { json.optString("error") }
+            throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + json.toString().take(240) + "]")
+        }
+        return json
     }
 
     /** Domains the API advertises as serving content directly (not redirectors). Best effort. */
