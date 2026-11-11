@@ -3,8 +3,8 @@ package com.claybird.driveshelf
 import android.content.Context
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
-import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType

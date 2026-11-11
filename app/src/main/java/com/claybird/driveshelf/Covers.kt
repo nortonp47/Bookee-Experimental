@@ -138,10 +138,6 @@ object Covers {
         }
     }
 
-    /** How many online candidates exist for a book that has no Drive cover. */
-    fun alternatives(book: Book): Int =
-        if (book.coverId != null || !Store.onlineCovers) 0 else Store.onlineCover(book.id)?.urls?.size ?: 0
-
     /** Switch to the next candidate (wrong match? hold the cover in the player). */
     fun next(book: Book) {
         val oc = Store.onlineCover(book.id) ?: return
