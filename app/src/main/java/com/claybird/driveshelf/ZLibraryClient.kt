@@ -5,7 +5,10 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Cookie
+import okhttp3.CookieJar
 import okhttp3.FormBody
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -165,22 +168,62 @@ class ZLibraryClient(
             // because some endpoints additionally want them.
             requestBuilder.header("remix-userid", id)
             requestBuilder.header("remix-userkey", key)
-            requestBuilder.header("Cookie", "siteLanguageV2=en; remix_userid=$id; remix_userkey=$key")
         }
         if (body != null) requestBuilder.post(body) else requestBuilder.get()
-        http.newCall(requestBuilder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code} from ${domain.removePrefix("https://")}. ${raw.take(160)}")
-            val json = try { JSONObject(raw) } catch (e: Exception) {
-                throw IOException("Z-Library sent a non-JSON reply from ${domain.removePrefix("https://")}: ${raw.take(160)}")
-            }
-            if (json.has("success") && !isSuccess(json.opt("success"))) {
-                val detail = json.optString("message").ifBlank { json.optString("error") }
-                // Include the server's reply (never the request, so no credentials) to make failures diagnosable.
-                throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
-            }
-            return json
+
+        // A cookie jar (rather than a hand-written Cookie header) lets the server's own
+        // "set a cookie and redirect" steps complete instead of looping until OkHttp gives up.
+        val jar = MemoryCookieJar()
+        fun cookie(name: String, value: String) =
+            Cookie.Builder().name(name).value(value).hostOnlyDomain(url.host).path("/").secure().build()
+        jar.add(cookie("siteLanguageV2", "en"))
+        if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
+            jar.add(cookie("remix_userid", id))
+            jar.add(cookie("remix_userkey", key))
         }
+        val trail = mutableListOf<String>()
+        val client = http.newBuilder()
+            .cookieJar(jar)
+            .addNetworkInterceptor { chain ->
+                val reply = chain.proceed(chain.request())
+                trail += "${reply.code} ${chain.request().url.host}${chain.request().url.encodedPath}"
+                reply
+            }
+            .build()
+        return try {
+            client.newCall(requestBuilder.build()).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw IOException("Z-Library returned HTTP ${response.code} from ${domain.removePrefix("https://")}. ${raw.take(160)}")
+                val json = try { JSONObject(raw) } catch (e: Exception) {
+                    throw IOException("Z-Library sent a non-JSON reply from ${domain.removePrefix("https://")}: ${raw.take(160)}")
+                }
+                if (json.has("success") && !isSuccess(json.opt("success"))) {
+                    val detail = json.optString("message").ifBlank { json.optString("error") }
+                    // Include the server's reply (never the request, so no credentials) to make failures diagnosable.
+                    throw IOException(detail.ifBlank { DOMAIN_HINT } + " [" + domain.removePrefix("https://") + ": " + json.toString().take(240) + "]")
+                }
+                json
+            }
+        } catch (e: java.net.ProtocolException) {
+            throw IOException("Z-Library redirected the request in a loop: " + trail.take(5).joinToString(" → "), e)
+        }
+    }
+
+    /** Minimal in-memory cookie store for a single API call. */
+    private class MemoryCookieJar : CookieJar {
+        private val cookies = java.util.concurrent.CopyOnWriteArrayList<Cookie>()
+
+        fun add(cookie: Cookie) {
+            cookies.removeAll { it.name == cookie.name && it.domain == cookie.domain && it.path == cookie.path }
+            cookies.add(cookie)
+        }
+
+        override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+            cookies.forEach { add(it) }
+        }
+
+        override fun loadForRequest(url: HttpUrl): List<Cookie> =
+            cookies.filter { it.expiresAt > System.currentTimeMillis() && it.matches(url) }
     }
 
     private fun saveSession(json: JSONObject, suppliedId: String? = null, suppliedKey: String? = null) {
