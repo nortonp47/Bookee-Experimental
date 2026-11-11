@@ -1,5 +1,6 @@
 package com.claybird.driveshelf
 
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
@@ -159,6 +160,89 @@ class ZLibraryProvider(
                     format = item.optString("format").takeIf { it.isNotBlank() },
                     language = item.optString("language").takeIf { it.isNotBlank() },
                     publishedAt = item.optString("publishedAt").takeIf { it.isNotBlank() },
+                )
+            }
+        }
+    }
+}
+
+
+/** Open Library public catalogue search. Results are metadata links, not hosted downloads. */
+class OpenLibraryProvider(
+    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+) : DiscoveryProvider {
+    override val source = DiscoverySource.Z_LIBRARY
+
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        val url = HttpUrl.parse("https://openlibrary.org/search.json")!!.newBuilder()
+            .addQueryParameter("q", query.text)
+            .addQueryParameter("page", query.page.toString())
+            .addQueryParameter("limit", query.pageSize.toString())
+            .addQueryParameter("fields", "key,title,author_name,first_publish_year,cover_i,edition_key,language")
+            .build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Open Library returned HTTP ${response.code()}.")
+            val root = JSONObject(response.body()?.string().orEmpty())
+            val docs = root.optJSONArray("docs") ?: return@withContext emptyList()
+            (0 until docs.length()).mapNotNull { i ->
+                val item = docs.optJSONObject(i) ?: return@mapNotNull null
+                val title = item.optString("title").trim()
+                if (title.isBlank()) return@mapNotNull null
+                val key = item.optString("key")
+                val authors = item.optJSONArray("author_name")
+                val author = if (authors != null && authors.length() > 0) authors.optString(0) else null
+                val coverId = item.optInt("cover_i", 0).takeIf { it > 0 }
+                DiscoveryResult(
+                    id = "openlibrary:$key",
+                    source = source,
+                    title = title,
+                    author = author,
+                    coverUrl = coverId?.let { "https://covers.openlibrary.org/b/id/$it-M.jpg" },
+                    detailUrl = key.takeIf { it.startsWith("/") }?.let { "https://openlibrary.org$it" },
+                    publishedAt = item.optInt("first_publish_year").takeIf { it > 0 }?.toString(),
+                    language = item.optJSONArray("language")?.optString(0),
+                )
+            }
+        }
+    }
+}
+
+/** LibriVox public-domain audiobook catalogue search. */
+class LibriVoxProvider(
+    private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+) : DiscoveryProvider {
+    override val source = DiscoverySource.AUDIOBOOK_BAY
+
+    override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
+        val url = HttpUrl.parse("https://librivox.org/api/feed/audiobooks")!!.newBuilder()
+            .addQueryParameter("title", query.text)
+            .addQueryParameter("format", "json")
+            .addQueryParameter("limit", query.pageSize.toString())
+            .addQueryParameter("offset", ((query.page - 1) * query.pageSize).toString())
+            .build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("LibriVox returned HTTP ${response.code()}.")
+            val root = JSONObject(response.body()?.string().orEmpty())
+            val items = root.optJSONArray("books") ?: return@withContext emptyList()
+            (0 until items.length()).mapNotNull { i ->
+                val item = items.optJSONObject(i) ?: return@mapNotNull null
+                val title = item.optString("title").trim()
+                if (title.isBlank()) return@mapNotNull null
+                val id = item.optString("id")
+                DiscoveryResult(
+                    id = "librivox:$id",
+                    source = source,
+                    title = title,
+                    author = item.optString("authors").takeIf { it.isNotBlank() },
+                    description = item.optString("description").takeIf { it.isNotBlank() },
+                    coverUrl = item.optString("url_librivox").takeIf { it.isNotBlank() },
+                    detailUrl = item.optString("url_text_source").takeIf { it.startsWith("http") }
+                        ?: item.optString("url_librivox").takeIf { it.startsWith("http") },
+                    format = "Audiobook",
+                    language = item.optString("language").takeIf { it.isNotBlank() },
+                    duration = item.optString("totaltime").takeIf { it.isNotBlank() },
                 )
             }
         }
