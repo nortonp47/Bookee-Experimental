@@ -6,6 +6,11 @@ on:
 permissions:
   contents: write
 
+# Keep only the newest build for each branch; superseded pushes are cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
