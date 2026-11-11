@@ -183,10 +183,12 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 }
             }
             OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search titles, authors, or keywords") })
-            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)\n            OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
+            Text("Search sites (tap to include or exclude)", style = MaterialTheme.typography.labelLarge)
+            OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; prefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay host") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     DiscoverySource.Z_LIBRARY to "Z-Library",
+                    DiscoverySource.AUDIOBOOK_BAY to "AudiobookBay",
                     DiscoverySource.OPEN_LIBRARY to "Open Library",
                     DiscoverySource.GUTENBERG to "Gutenberg",
                     DiscoverySource.LIBRIVOX to "LibriVox",
@@ -228,7 +230,20 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                             item.description?.takeIf { it.isNotBlank() }?.let {
                                 Text(it, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                             }
-                            if (item.source == DiscoverySource.AUDIOBOOK_BAY) {\n                                TextButton(onClick = {\n                                    scope.launch {\n                                        runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }\n                                            .onSuccess { magnet ->\n                                                val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)\n                                                context.startForegroundService(service)\n                                                AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")\n                                            }\n                                            .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }\n                                    }\n                                }) { Text("Download with Bookee") }\n                            }\n                            if (item.source == DiscoverySource.Z_LIBRARY) {
+                            if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        runCatching { AudiobookBayProvider(abbHost).magnetFor(item) }
+                                            .onSuccess { magnet ->
+                                                val service = Intent(context, TorrentDownloadService::class.java).setAction(TorrentDownloadService.ACTION_START_MAGNET).putExtra(TorrentDownloadService.EXTRA_MAGNET, magnet)
+                                                context.startForegroundService(service)
+                                                AppModel.setMessage("AudiobookBay torrent added to Bookee downloads.")
+                                            }
+                                            .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
+                                    }
+                                }) { Text("Download with Bookee") }
+                            }
+                            if (item.source == DiscoverySource.Z_LIBRARY) {
                                 TextButton(onClick = {
                                     scope.launch {
                                         val target = File(context.cacheDir, "provider_downloads")
