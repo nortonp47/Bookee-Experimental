@@ -283,3 +283,17 @@ class GutendexProvider(
         }
     }
 }
+
+
+private fun normalizeFormat(raw: String): String {
+    val value = raw.trim()
+    val extensions = Regex("(?i)\\b(m4b|mp3|m4a|aac|flac|ogg|opus|epub|pdf|azw3|mobi|azw|txt|html|rtf|djvu)\\b")
+        .findAll(value).map { it.value.uppercase() }.distinct().toList()
+    return if (extensions.isNotEmpty()) extensions.joinToString(", ") else value.take(48)
+}
+
+private fun extractFileFormat(text: String): String? {
+    val matches = Regex("(?i)(?<![A-Za-z0-9])(m4b|mp3|m4a|aac|flac|ogg|opus|epub|pdf|azw3|mobi|azw|txt|html|rtf|djvu)(?![A-Za-z0-9])")
+        .findAll(text).map { it.value.uppercase() }.distinct().toList()
+    return matches.takeIf { it.isNotEmpty() }?.joinToString(", ")
+}
