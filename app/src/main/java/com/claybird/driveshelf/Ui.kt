@@ -72,6 +72,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -145,11 +146,13 @@ fun App(onSignIn: () -> Unit) {
         "player" -> PlayerScreen(onBack = { screen = "library" })
         "picker" -> PickerScreen(onDone = { screen = "library" })
         "manage" -> ManageScreen(onBack = { screen = "library" })
+        "discover" -> DiscoveryScreen(onBack = { screen = "library" })
         else -> LibraryScreen(
             onSignIn = onSignIn,
             onPickFolder = { screen = "picker" },
             onOpenPlayer = { screen = "player" },
             onManage = { screen = "manage" },
+            onDiscover = { screen = "discover" },
             tab = tab,
             onTab = { tab = it },
             onOpenBook = { reading = it; screen = "reader" },
@@ -209,7 +212,7 @@ private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit
 
 @Composable
 private fun LibraryScreen(
-    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit,
+    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit, onDiscover: () -> Unit,
     tab: Int, onTab: (Int) -> Unit, onOpenBook: (Ebook) -> Unit,
 ) {
     val s by AppModel.state.collectAsState()
@@ -458,6 +461,7 @@ private fun LibraryScreen(
                             Icon(Icons.Filled.Refresh, "Rescan")
                         }
                     }
+                    IconButton(onClick = onDiscover) { Icon(Icons.Filled.Search, "Discover books and audiobooks") }
                     IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
                 },
             )
