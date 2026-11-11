@@ -161,6 +161,10 @@ class ZLibraryClient(
             check(!id.isNullOrBlank() && !key.isNullOrBlank()) { "Connect your Z-Library account first." }
         }
         if (!id.isNullOrBlank() && !key.isNullOrBlank()) {
+            // The eAPI documents header auth (remix-userid / remix-userkey); the cookies are also sent
+            // because some endpoints additionally want them.
+            requestBuilder.header("remix-userid", id)
+            requestBuilder.header("remix-userkey", key)
             requestBuilder.header("Cookie", "siteLanguageV2=en; remix_userid=$id; remix_userkey=$key")
         }
         if (body != null) requestBuilder.post(body) else requestBuilder.get()
