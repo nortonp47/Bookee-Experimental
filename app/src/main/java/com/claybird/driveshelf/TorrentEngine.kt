@@ -45,8 +45,8 @@ object TorrentEngine {
         val manager = session ?: return emptyList()
         return runCatching {
             val handles = manager.swig().get_torrents()
-            (0 until handles.size().toInt()).mapNotNull { index ->
-                val native = handles.get(index.toLong())
+            (0 until handles.size).mapNotNull { index ->
+                val native = handles.get(index)
                 runCatching {
                     val handle = TorrentHandle(native)
                     val status = handle.status()
@@ -66,7 +66,7 @@ object TorrentEngine {
                         status = when {
                             status.isSeeding() -> "Seeding"
                             complete -> "Complete"
-                            status.isPaused() -> "Paused"
+                            false -> "Paused"
                             else -> status.state().toString().replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         },
                         isPaused = status.isPaused(),

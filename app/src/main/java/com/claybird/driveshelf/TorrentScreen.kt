@@ -51,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-@Composable
 private fun formatBytes(value: Long): String {
     if (value < 1024L) return "$value B"
     val units = listOf("KB", "MB", "GB", "TB")
@@ -78,6 +77,17 @@ fun TorrentScreen(onBack: () -> Unit) {
         }
     }
 
+    fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
+        val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
+        if (extraName != null && extraValue != null) intent.putExtra(extraName, extraValue)
+        try {
+            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
+            message = "Torrent service command sent."
+        } catch (e: Exception) {
+            message = e.message ?: "Could not start download service."
+        }
+    }
+
     fun startAfterDriveAuthorization(action: String, extraName: String? = null, extraValue: String? = null) {
         if (Store.rootId.isNullOrBlank()) {
             message = "Choose your Google Drive library folder before starting automatic downloads."
@@ -94,16 +104,6 @@ fun TorrentScreen(onBack: () -> Unit) {
         }
     }
 
-    fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
-        val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
-        if (extraName != null && extraValue != null) intent.putExtra(extraName, extraValue)
-        try {
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
-            message = "Torrent service command sent."
-        } catch (e: Exception) {
-            message = e.message ?: "Could not start download service."
-        }
-    }
 
     val torrentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
