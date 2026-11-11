@@ -1,9 +1,8 @@
 package com.claybird.driveshelf
 
-import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -67,7 +66,7 @@ class TorznabProvider(
     override val source = DiscoverySource.TORZNAB
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
-        val base = HttpUrl.parse(endpoint)
+        val base = endpoint.toHttpUrlOrNull()
             ?: throw IllegalArgumentException("The Torznab endpoint is not a valid URL.")
         val url = base.newBuilder()
             .addQueryParameter("t", "search")
@@ -79,8 +78,8 @@ class TorznabProvider(
 
         val request = Request.Builder().url(url).header("Accept", "application/rss+xml, application/xml").build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Indexer returned HTTP ${response.code()}.")
-            val body = response.body()?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("Indexer returned HTTP ${response.code}.")
+            val body = response.body?.string().orEmpty()
             if (body.isBlank()) return@withContext emptyList()
             parseFeed(body)
         }
@@ -130,7 +129,7 @@ class ZLibraryProvider(
     override val source = DiscoverySource.Z_LIBRARY
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
-        val base = HttpUrl.parse(adapterBaseUrl)
+        val base = adapterBaseUrl.toHttpUrlOrNull()
             ?: throw IllegalArgumentException("The Z-Library adapter URL is not a valid URL.")
         val url = base.newBuilder()
             .addPathSegments("v1/search")
@@ -174,7 +173,7 @@ class OpenLibraryProvider(
     override val source = DiscoverySource.OPEN_LIBRARY
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
-        val url = HttpUrl.parse("https://openlibrary.org/search.json")!!.newBuilder()
+        val url = "https://openlibrary.org/search.json".toHttpUrlOrNull()!!.newBuilder()
             .addQueryParameter("q", query.text)
             .addQueryParameter("page", query.page.toString())
             .addQueryParameter("limit", query.pageSize.toString())
@@ -215,7 +214,7 @@ class LibriVoxProvider(
     override val source = DiscoverySource.LIBRIVOX
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
-        val url = HttpUrl.parse("https://librivox.org/api/feed/audiobooks")!!.newBuilder()
+        val url = "https://librivox.org/api/feed/audiobooks".toHttpUrlOrNull()!!.newBuilder()
             .addQueryParameter("title", query.text)
             .addQueryParameter("format", "json")
             .addQueryParameter("limit", query.pageSize.toString())
