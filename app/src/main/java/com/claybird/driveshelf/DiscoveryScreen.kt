@@ -87,7 +87,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val allProviders: List<DiscoveryProvider> = remember(zConnected) {
         buildList {
             if (zConnected) add(zLibrary.asDiscoveryProvider())
-            add(AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }))
+            add(AudiobookBayProvider(normalizeAbbHost(prefs.getString("abb_hostname", null))))
             add(OpenLibraryProvider())
             add(GutendexProvider())
             add(LibriVoxProvider())
@@ -271,7 +271,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                         if (item.source == DiscoverySource.AUDIOBOOK_BAY) {
                             TextButton(onClick = {
                                 scope.launch {
-                                    runCatching { AudiobookBayProvider(prefs.getString("abb_hostname", "https://audiobookbay.lu").orEmpty().ifBlank { "https://audiobookbay.lu" }).magnetFor(item) }
+                                    runCatching { AudiobookBayProvider(normalizeAbbHost(prefs.getString("abb_hostname", null))).magnetFor(item) }
                                         .onSuccess { magnet ->
                                             startTorrentDownload(
                                                 context,

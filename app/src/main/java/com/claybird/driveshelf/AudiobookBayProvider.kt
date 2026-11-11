@@ -25,7 +25,7 @@ class AudiobookBayProvider(
         .build(),
 ) : DiscoveryProvider {
     override val source = DiscoverySource.AUDIOBOOK_BAY
-    private val baseUrl = normalizeHost(hostname)
+    private val baseUrl = normalizeAbbHost(hostname)
 
     override suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         require(query.mediaType != DiscoveryMediaType.EBOOK) { "AudiobookBay only provides audiobook listings." }
@@ -125,15 +125,20 @@ class AudiobookBayProvider(
         return (amount * Math.pow(1024.0, power.toDouble())).toLong()
     }
 
-    private fun normalizeHost(host: String): String {
-        val trimmed = host.trim().trimEnd('/')
-        require(trimmed.startsWith("https://") || trimmed.startsWith("http://")) {
-            "AudiobookBay host must start with https:// or http://."
-        }
-        return trimmed
-    }
-
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     }
+}
+
+const val DEFAULT_ABB_HOST = "https://audiobookbay.lu"
+
+/**
+ * Accepts a bare host ("audiobookbay.lu") or a URL. Always returns an https:// base without a
+ * trailing slash: Android blocks cleartext http, and a scheme-less host would be loaded as http.
+ */
+fun normalizeAbbHost(raw: String?): String {
+    val value = raw.orEmpty().trim().trimEnd('/')
+    if (value.isEmpty()) return DEFAULT_ABB_HOST
+    val host = value.substringAfter("://")
+    return "https://" + host.trimEnd('/')
 }
