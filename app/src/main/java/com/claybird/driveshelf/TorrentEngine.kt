@@ -130,7 +130,7 @@ object TorrentEngine {
     fun start(context: Context) {
         synchronized(lock) {
             if (session?.isRunning == true) return
-            val dir = File(context.applicationContext.getExternalFilesDir(null) ?: context.filesDir, "downloads")
+            val dir = downloadsFolder(context)
             check(dir.exists() || dir.mkdirs()) { "Could not create Bookee's download folder." }
             downloadDirectory = dir
             appContext = context.applicationContext
@@ -365,6 +365,29 @@ object TorrentEngine {
         }
     }
 
-    fun downloadsFolder(context: Context): File =
-        File(context.applicationContext.getExternalFilesDir(null) ?: context.filesDir, "downloads")
+    /** True when the app may write to the shared Downloads folder (All files access granted). */
+    fun hasPublicStorage(): Boolean =
+        android.os.Build.VERSION.SDK_INT >= 30 && android.os.Environment.isExternalStorageManager()
+
+    /**
+     * `Download/Bookee` (visible in any file manager) once All files access is granted;
+     * otherwise the app's private folder under Android/data.
+     */
+    fun downloadsFolder(context: Context): File {
+        val app = context.applicationContext
+        return if (hasPublicStorage()) {
+            File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Bookee")
+        } else {
+            File(app.getExternalFilesDir(null) ?: app.filesDir, "downloads")
+        }
+    }
+
+    /** Whether finished files stay on the device after their verified Drive upload. */
+    fun keepLocalCopy(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences("bookee_torrent_settings", Context.MODE_PRIVATE).getBoolean("keep_local", true)
+
+    fun setKeepLocalCopy(context: Context, keep: Boolean) {
+        context.applicationContext.getSharedPreferences("bookee_torrent_settings", Context.MODE_PRIVATE)
+            .edit().putBoolean("keep_local", keep).apply()
+    }
 }

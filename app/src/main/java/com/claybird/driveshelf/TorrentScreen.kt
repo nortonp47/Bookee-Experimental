@@ -333,6 +333,32 @@ fun TorrentScreen(onBack: () -> Unit) {
             }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Storage", style = MaterialTheme.typography.titleMedium)
+                    Text("Files are saved to:", style = MaterialTheme.typography.bodySmall)
+                    Text(TorrentEngine.downloadsFolder(context).absolutePath, style = MaterialTheme.typography.labelMedium)
+                    if (!TorrentEngine.hasPublicStorage()) {
+                        Text(
+                            "That folder is private to Bookee. Allow file access to save into Download/Bookee instead, where any file manager can open it. Applies to the next download session.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        OutlinedButton(onClick = {
+                            val uri = Uri.parse("package:${context.packageName}")
+                            try {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, uri))
+                            } catch (e: Exception) {
+                                context.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Allow saving to Download/Bookee") }
+                    }
+                    var keep by remember { mutableStateOf(TorrentEngine.keepLocalCopy(context)) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = keep, onCheckedChange = { keep = it; TorrentEngine.setKeepLocalCopy(context, it) })
+                        Text("Keep files on this device after the Drive upload", style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Downloads are stored in Android/data/com.claybird.driveshelf/files/downloads/<id> and removed after a verified Drive upload.",
@@ -364,7 +390,6 @@ fun TorrentScreen(onBack: () -> Unit) {
                 }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
-            Text("Downloads folder: ${TorrentEngine.downloadsFolder(context).absolutePath}", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

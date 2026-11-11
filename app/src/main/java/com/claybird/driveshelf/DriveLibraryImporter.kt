@@ -55,6 +55,7 @@ object DriveLibraryImporter {
         bookTitle: String,
         localFiles: List<File>,
         cleanupDirectory: File? = null,
+        deleteLocal: Boolean = true,
     ): DriveBatchImportResult = withContext(Dispatchers.IO) {
         require(bookTitle.isNotBlank()) { "A book title is required." }
         require(localFiles.isNotEmpty()) { "No book files were found to upload." }
@@ -74,6 +75,7 @@ object DriveLibraryImporter {
             verifiedFiles += file
         }
 
+        if (!deleteLocal) return@withContext DriveBatchImportResult(verifiedFiles.size, folder.id, 0)
         var deleted = 0
         verifiedFiles.forEach { if (it.delete()) deleted++ }
         if (deleted != verifiedFiles.size) {
