@@ -1258,7 +1258,8 @@ private fun BookRow(
 @Composable
 private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
-    var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }    val context = LocalContext.current
+    var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
+    val context = LocalContext.current
     val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
     var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", "https://audiobookbay.lu") ?: "https://audiobookbay.lu") }
     var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true))) }
