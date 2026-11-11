@@ -77,9 +77,10 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
 
-    val allProviders: List<DiscoveryProvider> = remember(zConnected) {
+    val allProviders: List<DiscoveryProvider> = remember(zConnected, abbHost) {
         buildList {
             if (zConnected) add(zLibrary.asDiscoveryProvider())
+            add(AudiobookBayProvider(abbHost))
             add(OpenLibraryProvider())
             add(GutendexProvider())
             add(LibriVoxProvider())
@@ -90,7 +91,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
         enabledProviders[it.source] != false &&
             (mediaType == DiscoveryMediaType.ALL ||
                 (mediaType == DiscoveryMediaType.EBOOK && it.source in setOf(DiscoverySource.Z_LIBRARY, DiscoverySource.OPEN_LIBRARY, DiscoverySource.GUTENBERG)) ||
-                (mediaType == DiscoveryMediaType.AUDIOBOOK && it.source in setOf(DiscoverySource.LIBRIVOX, DiscoverySource.INTERNET_ARCHIVE)))
+                (mediaType == DiscoveryMediaType.AUDIOBOOK && it.source in setOf(DiscoverySource.AUDIOBOOK_BAY, DiscoverySource.LIBRIVOX, DiscoverySource.INTERNET_ARCHIVE)))
     }
 
     fun runSearch() {
