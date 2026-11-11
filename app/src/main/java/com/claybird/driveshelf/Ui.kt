@@ -147,12 +147,14 @@ fun App(onSignIn: () -> Unit) {
         "picker" -> PickerScreen(onDone = { screen = "library" })
         "manage" -> ManageScreen(onBack = { screen = "library" })
         "discover" -> DiscoveryScreen(onBack = { screen = "library" })
+        "downloads" -> TorrentScreen(onBack = { screen = "library" })
         else -> LibraryScreen(
             onSignIn = onSignIn,
             onPickFolder = { screen = "picker" },
             onOpenPlayer = { screen = "player" },
             onManage = { screen = "manage" },
             onDiscover = { screen = "discover" },
+            onDownloads = { screen = "downloads" },
             tab = tab,
             onTab = { tab = it },
             onOpenBook = { reading = it; screen = "reader" },
@@ -212,7 +214,7 @@ private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit
 
 @Composable
 private fun LibraryScreen(
-    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit, onDiscover: () -> Unit,
+    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit, onDiscover: () -> Unit, onDownloads: () -> Unit,
     tab: Int, onTab: (Int) -> Unit, onOpenBook: (Ebook) -> Unit,
 ) {
     val s by AppModel.state.collectAsState()
@@ -462,6 +464,7 @@ private fun LibraryScreen(
                         }
                     }
                     IconButton(onClick = onDiscover) { Icon(Icons.Filled.Search, "Discover books and audiobooks") }
+                    IconButton(onClick = onDownloads) { Icon(Icons.Filled.Download, "Downloads") }
                     IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
                 },
             )
