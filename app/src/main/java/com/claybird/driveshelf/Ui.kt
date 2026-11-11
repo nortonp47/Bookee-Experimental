@@ -1258,13 +1258,23 @@ private fun BookRow(
 @Composable
 private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
-    var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
+    var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }    val context = LocalContext.current
+    val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
+    var providerEnabled by remember { mutableStateOf(mapOf("open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true))) }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         title = { Text("Skip buttons") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Search providers", style = MaterialTheme.typography.titleSmall)
+                listOf("open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive").forEach { (key, label) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text(label, Modifier.weight(1f))
+                        Switch(checked = providerEnabled[key] == true, onCheckedChange = { enabled -> providerEnabled = providerEnabled + (key to enabled); discoveryPrefs.edit().putBoolean(key, enabled).apply() })
+                    }
+                }
+                Text("Choose which catalogs appear in unified search.", style = MaterialTheme.typography.bodySmall)
                 Text("Back")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 15, 30).forEach { v ->
