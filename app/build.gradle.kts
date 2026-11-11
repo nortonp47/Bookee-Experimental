@@ -12,8 +12,10 @@ android {
         applicationId = "com.claybird.driveshelf.experimental"
         minSdk = 28
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.10.0"
+        // CI run number keeps versionCode rising so every build installs as an update, and names the build on screen.
+        val runNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull()
+        versionCode = if (runNumber != null) 1000 + runNumber else 25
+        versionName = "0.10.0" + (if (runNumber != null) " build $runNumber" else " local")
     }
 
     // Fixed keystore so the SHA-1 registered in Google Cloud matches every build (local or CI).
