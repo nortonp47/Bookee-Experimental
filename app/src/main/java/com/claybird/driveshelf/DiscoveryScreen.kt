@@ -59,7 +59,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
-    val zLibraryDomain = prefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN).orEmpty().ifBlank { ZLibraryClient.DEFAULT_DOMAIN }
+    val zLibraryDomain = ZLibraryClient.savedDomain(prefs.getString("z_library_domain", null))
     val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
     var zConnected by remember(zLibraryDomain) { mutableStateOf(zLibrary.isLoggedIn) }
     val torznab = remember { TorznabSettings(context.applicationContext) }

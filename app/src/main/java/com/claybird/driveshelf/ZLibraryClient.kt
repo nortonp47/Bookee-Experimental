@@ -182,7 +182,16 @@ class ZLibraryClient(
         json.optJSONObject("user")?.optString("name")?.takeIf { it.isNotBlank() } ?: "Z-Library account connected"
 
     companion object {
-        const val DEFAULT_DOMAIN = "https://z-library.biz"
+        /** One of Z-Library's current main domains (others: z-lib.sk, z-library.im, z-lib.fm). */
+        const val DEFAULT_DOMAIN = "https://z-library.sk"
+
+        private const val LEGACY_DEFAULT_DOMAIN = "https://z-library.biz"
+
+        /** The saved domain, replacing blank values and the old default that is no longer a main domain. */
+        fun savedDomain(stored: String?): String {
+            val value = stored.orEmpty().trim().trimEnd('/')
+            return if (value.isEmpty() || value.equals(LEGACY_DEFAULT_DOMAIN, ignoreCase = true)) DEFAULT_DOMAIN else value
+        }
 
         private const val DOMAIN_HINT =
             "Z-Library rejected the request. Check your email and password, and make sure the " +

@@ -1265,7 +1265,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     val context = LocalContext.current
     val discoveryPrefs = remember { context.getSharedPreferences("discovery_providers", android.content.Context.MODE_PRIVATE) }
     var abbHost by remember { mutableStateOf(discoveryPrefs.getString("abb_hostname", null).orEmpty().ifBlank { DEFAULT_ABB_HOST }) }
-    var zLibraryHost by remember { mutableStateOf(discoveryPrefs.getString("z_library_domain", ZLibraryClient.DEFAULT_DOMAIN).orEmpty().ifBlank { ZLibraryClient.DEFAULT_DOMAIN }) }
+    var zLibraryHost by remember { mutableStateOf(ZLibraryClient.savedDomain(discoveryPrefs.getString("z_library_domain", null))) }
     var zLibraryDomainError by remember { mutableStateOf<String?>(null) }
     val zLibrary = remember(zLibraryHost) { ZLibraryClient(context.applicationContext, zLibraryHost) }
     val settingsScope = rememberCoroutineScope()
@@ -1290,7 +1290,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 val normalized = ZLibraryClient.normalizeDomain(zLibraryHost.ifBlank { ZLibraryClient.DEFAULT_DOMAIN })
                 val torznabUrl = TorznabSettings.normalizeEndpoint(torznabEndpoint)
                 if (normalized == null) {
-                    zLibraryDomainError = "Enter a valid domain, such as https://z-library.biz."
+                    zLibraryDomainError = "Enter a valid domain, such as https://z-library.sk."
                 } else if (torznabEndpoint.isNotBlank() && torznabUrl == null) {
                     torznabError = "Enter a valid indexer URL, such as http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab/."
                 } else {
@@ -1322,7 +1322,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     Column(Modifier.weight(1f)) { Text("AudiobookBay"); Text("Main site account", style = MaterialTheme.typography.bodySmall) }
                     TextButton(onClick = { showAbbLogin = true }) { Text("Sign in") }
                 }
-                OutlinedTextField(value = zLibraryHost, onValueChange = { zLibraryHost = it; zLibraryDomainError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Z-Library domain") }, supportingText = { Text(zLibraryDomainError ?: "Use your personal Z-Library domain (on your account page). Used for login, search, and downloads.") }, isError = zLibraryDomainError != null)
+                OutlinedTextField(value = zLibraryHost, onValueChange = { zLibraryHost = it; zLibraryDomainError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Z-Library domain") }, supportingText = { Text(zLibraryDomainError ?: "Main domains: z-lib.sk, z-library.sk, z-library.im, z-lib.fm. A personal domain from your account page also works.") }, isError = zLibraryDomainError != null)
                 OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay website") })
                 OutlinedTextField(value = torznabEndpoint, onValueChange = { torznabEndpoint = it; torznabError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab indexer URL") }, supportingText = { Text(torznabError ?: "Your own Jackett or Prowlarr Torznab feed. Leave blank to turn it off.") }, isError = torznabError != null)
                 OutlinedTextField(value = torznabKey, onValueChange = { torznabKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab API key") }, visualTransformation = PasswordVisualTransformation())
