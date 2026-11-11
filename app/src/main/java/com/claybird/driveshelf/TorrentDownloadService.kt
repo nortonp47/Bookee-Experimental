@@ -69,6 +69,7 @@ class TorrentDownloadService : Service() {
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
                 val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder)
+                TorrentEngine.removeTorrent(torrent.id)
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
                 )

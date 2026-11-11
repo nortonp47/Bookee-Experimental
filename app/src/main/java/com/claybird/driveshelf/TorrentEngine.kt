@@ -4,6 +4,7 @@ import android.content.Context
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.TorrentHandle
+import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentInfo
 import org.libtorrent4j.alerts.AddTorrentAlert
 import org.libtorrent4j.alerts.Alert
@@ -54,6 +55,7 @@ object TorrentEngine {
                     val total = status.totalWanted().coerceAtLeast(0L)
                     val done = status.totalWantedDone().coerceAtLeast(0L)
                     val complete = status.isSeeding() || status.isFinished()
+                    val paused = status.flags().and_(TorrentFlags.PAUSED).nonZero()
                     DownloadSnapshot(
                         id = handle.infoHash().toString(),
                         name = name,
@@ -66,10 +68,10 @@ object TorrentEngine {
                         status = when {
                             status.isSeeding() -> "Seeding"
                             complete -> "Complete"
-                            false -> "Paused"
+                            paused -> "Paused"
                             else -> status.state().toString().replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
                         },
-                        isPaused = status.isPaused(),
+                        isPaused = paused,
                         isComplete = complete,
                     )
                 }.getOrNull()
@@ -162,15 +164,31 @@ object TorrentEngine {
         session?.resume()
     }
 
-    fun pauseTorrent(id: String): Boolean {
-        val manager = session ?: return false
+    private fun findHandle(id: String): TorrentHandle? {
+        val manager = session ?: return null
         return runCatching {
             val handles = manager.swig().get_torrents()
-            (0 until handles.size().toInt()).firstNotNullOfOrNull { index ->
-                val handle = TorrentHandle(handles.get(index.toLong()))
+            (0 until handles.size).firstNotNullOfOrNull { index ->
+                val handle = TorrentHandle(handles.get(index))
                 if (handle.infoHash().toString().equals(id, true)) handle else null
-            }?.let { it.pause(); true } ?: false
-        }.getOrDefault(false)
+            }
+        }.getOrNull()
+    }
+
+    fun pauseTorrent(id: String): Boolean {
+        val handle = findHandle(id) ?: return false
+        return runCatching { handle.pause(); true }.getOrDefault(false)
+    }
+
+    /**
+     * Drops a torrent from the session without touching files. Used after a verified Drive
+     * import has already deleted the local data, so a later "resume all" cannot re-download it.
+     */
+    fun removeTorrent(id: String): Boolean {
+        val manager = session ?: return false
+        val handle = findHandle(id) ?: return false
+        torrentFolders.remove(id.lowercase())
+        return runCatching { manager.remove(handle); true }.getOrDefault(false)
     }
 
     fun folderForTorrent(id: String): File? = torrentFolders[id]
