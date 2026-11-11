@@ -1276,6 +1276,10 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var zMessage by remember { mutableStateOf<String?>(null) }
     var showAbbLogin by remember { mutableStateOf(false) }
     var zUseTokens by remember { mutableStateOf(false) }
+    var showZWebLogin by remember { mutableStateOf(false) }
+    var zWebView by remember { mutableStateOf<WebView?>(null) }
+    var zWebBusy by remember { mutableStateOf(false) }
+    var zWebMessage by remember { mutableStateOf<String?>(null) }
     var zUserId by remember { mutableStateOf("") }
     var zUserKey by remember { mutableStateOf("") }
     val torznab = remember { TorznabSettings(context.applicationContext) }
@@ -1397,6 +1401,9 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     OutlinedTextField(value = zPassword, onValueChange = { zPassword = it }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation())
                 }
                 if (!signedIn) {
+                    TextButton(onClick = { zMessage = null; zWebMessage = null; showZLogin = false; showZWebLogin = true }, enabled = !zBusy) {
+                        Text("Sign in with browser (recommended)")
+                    }
                     TextButton(onClick = { zUseTokens = !zUseTokens; zMessage = null }, enabled = !zBusy) {
                         Text(if (zUseTokens) "Use email and password instead" else "Use account tokens instead")
                     }
@@ -1426,6 +1433,51 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 }
             },
             dismissButton = { TextButton(onClick = { showZLogin = false }, enabled = !zBusy) { Text("Cancel") } })
+    }
+    if (showZWebLogin) {
+        val loginBase = ZLibraryClient.normalizeDomain(zLibraryHost.ifBlank { ZLibraryClient.DEFAULT_DOMAIN }) ?: ZLibraryClient.DEFAULT_DOMAIN
+        AlertDialog(onDismissRequest = { if (!zWebBusy) showZWebLogin = false }, title = { Text("Z-Library sign-in") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Sign in on the page below, then tap \"I'm signed in\". If you land on a personal domain, Bookee will use it.", style = MaterialTheme.typography.bodySmall)
+                zWebMessage?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                if (zWebBusy) CircularProgressIndicator()
+                AndroidView(factory = { ctx -> WebView(ctx).apply {
+                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webViewClient = WebViewClient()
+                    loadUrl("$loginBase/login")
+                    zWebView = this
+                } }, modifier = Modifier.fillMaxWidth().height(420.dp))
+            } },
+            confirmButton = { TextButton(enabled = !zWebBusy, onClick = {
+                val page = zWebView?.url
+                val cookies = page?.let { CookieManager.getInstance().getCookie(it) }.orEmpty()
+                val jar = cookies.split(";").mapNotNull { part ->
+                    val pieces = part.trim().split("=", limit = 2)
+                    if (pieces.size == 2) pieces[0] to pieces[1] else null
+                }.toMap()
+                val id = jar["remix_userid"].orEmpty()
+                val key = jar["remix_userkey"].orEmpty()
+                val origin = runCatching { java.net.URI(page!!).let { it.scheme + "://" + it.host } }.getOrNull()
+                if (id.isBlank() || key.isBlank() || origin == null) {
+                    zWebMessage = "No Z-Library sign-in found on this page yet. Finish signing in first."
+                } else {
+                    zWebBusy = true; zWebMessage = null
+                    settingsScope.launch {
+                        runCatching { ZLibraryClient(context.applicationContext, origin).loginWithTokens(id, key) }
+                            .onSuccess {
+                                discoveryPrefs.edit().putString("z_library_domain", origin).apply()
+                                zLibraryHost = origin
+                                CookieManager.getInstance().flush()
+                                showZWebLogin = false
+                            }
+                            .onFailure { zWebMessage = it.message ?: "Could not verify the sign-in." }
+                        zWebBusy = false
+                    }
+                }
+            }) { Text("I'm signed in") } },
+            dismissButton = { TextButton(onClick = { showZWebLogin = false }, enabled = !zWebBusy) { Text("Cancel") } })
     }
     if (showAbbLogin) {
         AlertDialog(onDismissRequest = { showAbbLogin = false }, title = { Text("AudiobookBay sign-in") },
