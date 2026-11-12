@@ -409,6 +409,14 @@ object AppModel {
      * Called by a completed-download flow. Uploads into the matching book folder, verifies
      * the Drive copy, then deletes the local temporary download and refreshes the library.
      */
+    /** Runs work that must outlive the screen that started it. */
+    fun launchBackground(block: suspend () -> Unit) {
+        scope.launch(Dispatchers.IO) {
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Throwable) { withContext(Dispatchers.Main) { setMessage(e.message ?: "Unexpected error") } }
+        }
+    }
+
     fun importCompletedDownload(localFile: java.io.File, bookTitle: String) {
         val rootId = Store.rootId
         if (rootId.isNullOrBlank()) {

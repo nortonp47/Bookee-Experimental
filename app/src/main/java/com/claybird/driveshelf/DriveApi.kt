@@ -42,6 +42,7 @@ object DriveApi {
     private const val BASE = "https://www.googleapis.com/drive/v3"
     private const val UPLOAD = "https://www.googleapis.com/upload/drive/v3"
     private const val FOLDER = "application/vnd.google-apps.folder"
+    private const val SHORTCUT = "application/vnd.google-apps.shortcut"
     private const val PROGRESS_FILE = "progress.json"
 
     lateinit var client: OkHttpClient
@@ -75,7 +76,7 @@ object DriveApi {
         do {
             val b = "$BASE/files".toHttpUrl().newBuilder()
                 .addQueryParameter("q", query)
-                .addQueryParameter("fields", "nextPageToken,files(id,name,mimeType,size,modifiedTime)")
+                .addQueryParameter("fields", "nextPageToken,files(id,name,mimeType,size,modifiedTime,shortcutDetails(targetId,targetMimeType))")
                 .addQueryParameter("pageSize", "1000")
                 .addQueryParameter("supportsAllDrives", "true")
                 .addQueryParameter("includeItemsFromAllDrives", "true")
@@ -84,7 +85,15 @@ object DriveApi {
             val arr = j.optJSONArray("files") ?: JSONArray()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                out += DriveItem(o.getString("id"), o.getString("name"), o.getString("mimeType"), o.optString("size", "0").toLongOrNull() ?: 0L, o.optString("modifiedTime"))
+                var id = o.getString("id")
+                var mime = o.getString("mimeType")
+                // Drive shortcuts: follow them to the real file/folder so nothing needs duplicating.
+                if (mime == SHORTCUT) {
+                    val sd = o.optJSONObject("shortcutDetails") ?: continue
+                    id = sd.optString("targetId").ifEmpty { continue }
+                    mime = sd.optString("targetMimeType").ifEmpty { continue }
+                }
+                out += DriveItem(id, o.getString("name"), mime, o.optString("size", "0").toLongOrNull() ?: 0L, o.optString("modifiedTime"))
             }
             page = j.optString("nextPageToken").ifEmpty { null }
         } while (page != null)
@@ -97,10 +106,10 @@ object DriveApi {
     /** Folder browser. "sharedWithMe" is a pseudo-parent for folders others shared with you. */
     fun listFolders(parentId: String): List<DriveItem> {
         val q = if (parentId == "sharedWithMe")
-            "sharedWithMe=true and mimeType='$FOLDER' and trashed=false"
+            "sharedWithMe=true and (mimeType='$FOLDER' or mimeType='$SHORTCUT') and trashed=false"
         else
-            "'$parentId' in parents and mimeType='$FOLDER' and trashed=false"
-        return list(q).sortedBy { it.name.lowercase() }
+            "'$parentId' in parents and (mimeType='$FOLDER' or mimeType='$SHORTCUT') and trashed=false"
+        return list(q).filter { it.isFolder }.sortedBy { it.name.lowercase() }
     }
 
     // ---- listening progress, stored as one small JSON file in the hidden appDataFolder ----
