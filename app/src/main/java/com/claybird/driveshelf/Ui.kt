@@ -119,6 +119,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -441,33 +442,42 @@ private fun LibraryScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Bookee") },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(9.dp), color = Color.White, modifier = Modifier.size(36.dp)) {
+                            Image(painterResource(R.drawable.bookee_logo), "Bookee+", Modifier.padding(2.dp), contentScale = ContentScale.Fit)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("Bookee+", maxLines = 1, style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    }
+                },
                 actions = {
-                    if (tab == 0 && s.signedIn && s.books.isNotEmpty()) {
-                        run {
-                            IconButton(onClick = { grid = !grid; Store.libraryGrid = grid; flippedId = null }) {
-                                Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, if (grid) "List view" else "Tile view")
-                            }
-                            Box {
-                                IconButton(onClick = { sortMenu = true }) { Icon(Icons.Filled.SwapVert, "Sort and reorder") }
-                                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                                    DropdownMenuItem(text = { Text((if (sortMode == "recent") "✓ " else "") + "Recently played first") }, onClick = { sortMenu = false; setSort("recent") })
-                                    DropdownMenuItem(text = { Text((if (sortMode == "title") "✓ " else "") + "Title A–Z") }, onClick = { sortMenu = false; setSort("title") })
-                                    DropdownMenuItem(text = { Text((if (sortMode == "custom") "✓ " else "") + "My order") }, onClick = { sortMenu = false; setSort("custom") })
-                                }
-                            }
-                        }
-                    }
-                    if (s.signedIn) {
-                        IconButton(onClick = onManage) { Icon(Icons.Filled.VisibilityOff, "Choose which books show") }
-                        IconButton(onClick = onPickFolder) { Icon(Icons.Filled.Folder, "Choose folder") }
-                        IconButton(onClick = { AppModel.refreshLibrary() }, enabled = !s.busy) {
-                            Icon(Icons.Filled.Refresh, "Rescan")
-                        }
-                    }
                     IconButton(onClick = onDiscover) { Icon(Icons.Filled.Search, "Discover books and audiobooks") }
                     IconButton(onClick = onDownloads) { Icon(Icons.Filled.Download, "Downloads") }
-                    IconButton(onClick = { settings = true }) { Icon(Icons.Filled.Settings, "Settings") }
+                    var moreMenu by remember { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            if (tab == 0 && s.signedIn && s.books.isNotEmpty()) {
+                                DropdownMenuItem(
+                                    text = { Text(if (grid) "Show as list" else "Show as tiles") },
+                                    leadingIcon = { Icon(if (grid) Icons.Filled.ViewAgenda else Icons.Filled.GridView, null) },
+                                    onClick = { moreMenu = false; grid = !grid; Store.libraryGrid = grid; flippedId = null },
+                                )
+                                DropdownMenuItem(text = { Text((if (sortMode == "recent") "✓ " else "    ") + "Sort: recently played") }, leadingIcon = { Icon(Icons.Filled.SwapVert, null) }, onClick = { moreMenu = false; setSort("recent") })
+                                DropdownMenuItem(text = { Text((if (sortMode == "title") "✓ " else "    ") + "Sort: title A–Z") }, onClick = { moreMenu = false; setSort("title") })
+                                DropdownMenuItem(text = { Text((if (sortMode == "custom") "✓ " else "    ") + "Sort: my order") }, onClick = { moreMenu = false; setSort("custom") })
+                                HorizontalDivider()
+                            }
+                            if (s.signedIn) {
+                                DropdownMenuItem(text = { Text("Choose which books show") }, leadingIcon = { Icon(Icons.Filled.VisibilityOff, null) }, onClick = { moreMenu = false; onManage() })
+                                DropdownMenuItem(text = { Text("Choose Drive folder") }, leadingIcon = { Icon(Icons.Filled.Folder, null) }, onClick = { moreMenu = false; onPickFolder() })
+                                DropdownMenuItem(text = { Text("Rescan library") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, enabled = !s.busy, onClick = { moreMenu = false; AppModel.refreshLibrary() })
+                                HorizontalDivider()
+                            }
+                            DropdownMenuItem(text = { Text("Settings") }, leadingIcon = { Icon(Icons.Filled.Settings, null) }, onClick = { moreMenu = false; settings = true })
+                        }
+                    }
                 },
             )
         },
@@ -508,7 +518,7 @@ private fun LibraryScreen(
                 }
                 tab == 0 && grid -> LazyVerticalGrid(
                     GridCells.Adaptive(112.dp), Modifier.fillMaxSize(), state = gridState,
-                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (p.hasMedia) 190.dp else 24.dp),
+                    contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 14.dp, bottom = if (p.hasMedia) 108.dp else 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     gridItems(entries, key = { it.id }) { e ->
@@ -532,7 +542,7 @@ private fun LibraryScreen(
                         }
                     }
                 }
-                tab == 0 -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
+                tab == 0 -> LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = if (p.hasMedia) 108.dp else 0.dp)) {
                     items(entries, key = { it.id }) { e ->
                         val isDrag = dragKey == e.id
                         val off = if (isDrag) dragOffset else Offset.Zero
@@ -561,7 +571,7 @@ private fun LibraryScreen(
                     Spacer(Modifier.height(16.dp))
                     OutlinedButton(onClick = onManage) { Text("Choose which books show") }
                 }
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 190.dp else 0.dp)) {
+                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (p.hasMedia) 108.dp else 0.dp)) {
                     items(sortedEbooks, key = { it.id }) { book ->
                         EbookRow(book, s.ebookPos[book.id], book.id in s.ebookPins) { onOpenBook(book) }
                         HorizontalDivider()
@@ -570,55 +580,36 @@ private fun LibraryScreen(
             }
         }
         if (p.hasMedia) {
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                // Frosted wash: the list fades out behind the controls instead of ending in a hard edge.
-                Box(
-                    Modifier.matchParentSize().background(
-                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                            0f to Color.Transparent,
-                            0.45f to MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                            1f to MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                        ),
-                    ),
-                )
-                Surface(color = Color.Transparent, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
-                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 14.dp, bottom = 22.dp)) {
-                        // On narrow screens the card shrinks to just the cover so it never touches the skip button.
-                        val compact = maxWidth < 380.dp
-                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            IconButton(onClick = { AppModel.skipBack() }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds", Modifier.size(30.dp))
-                            }
-                            FilledIconButton(
-                                onClick = {
-                                    val c = AppModel.controller ?: return@FilledIconButton
-                                    if (c.isPlaying) c.pause() else c.play()
-                                },
-                                modifier = Modifier.size(72.dp),
-                                shape = CircleShape,
-                            ) {
-                                Icon(if (p.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/pause", Modifier.size(42.dp))
-                            }
-                            IconButton(onClick = { AppModel.skipForward() }, modifier = Modifier.size(44.dp)) {
-                                Icon(Icons.Filled.FastForward, "Forward ${Store.skipForwardSec} seconds", Modifier.size(30.dp))
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier.align(Alignment.BottomEnd).width(if (compact) 44.dp else 100.dp).clip(RoundedCornerShape(12.dp)).clickable {
-                                AppModel.currentBook()?.let { AppModel.play(it) }
-                                onOpenPlayer()
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            tonalElevation = 8.dp,
-                        ) {
-                            Row(Modifier.padding(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Cover(AppModel.currentBook(), p.bookTitle, if (compact) 34.dp else 30.dp)
-                                if (!compact) {
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(p.bookTitle, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                    .padding(horizontal = 10.dp, vertical = 8.dp).clip(RoundedCornerShape(22.dp))
+                    .clickable {
+                        AppModel.currentBook()?.let { AppModel.play(it) }
+                        onOpenPlayer()
+                    },
+                shape = RoundedCornerShape(22.dp),
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp,
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cover(AppModel.currentBook(), p.bookTitle, 48.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text(p.bookTitle, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                    IconButton(onClick = { AppModel.skipBack() }) {
+                        Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds")
+                    }
+                    FilledIconButton(
+                        onClick = {
+                            val c = AppModel.controller ?: return@FilledIconButton
+                            if (c.isPlaying) c.pause() else c.play()
+                        },
+                        modifier = Modifier.size(48.dp),
+                        shape = CircleShape,
+                    ) {
+                        Icon(if (p.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/pause", Modifier.size(28.dp))
+                    }
+                    IconButton(onClick = { AppModel.skipForward() }) {
+                        Icon(Icons.Filled.FastForward, "Forward ${Store.skipForwardSec} seconds")
                     }
                 }
             }
@@ -679,7 +670,7 @@ private fun ManageScreen(onBack: () -> Unit) {
                     ListItem(
                         modifier = Modifier.clickable { AppModel.setHidden(listOf(book.id), visible) },
                         leadingContent = { if (book.book != null) Cover(book.book, book.title, 44.dp) else EbookCover(book.ebook!!, 44.dp) },
-                        headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
                         supportingContent = { Text(book.kind, style = MaterialTheme.typography.bodySmall) },
                         trailingContent = { Checkbox(checked = visible, onCheckedChange = { AppModel.setHidden(listOf(book.id), !it) }) },
                     )
@@ -1222,7 +1213,7 @@ private fun BookRow(
         modifier = Modifier.graphicsLayer {
             if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; alpha = 0.92f }
         }.clickable(onClick = onClick),
-        leadingContent = { Cover(book, book.title, 56.dp) },
+        leadingContent = { Cover(book, book.title, 64.dp) },
         headlineContent = { Text(book.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             Column {
