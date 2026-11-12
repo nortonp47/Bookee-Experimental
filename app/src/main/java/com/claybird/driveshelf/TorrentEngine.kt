@@ -104,6 +104,8 @@ object TorrentEngine {
 
     private fun totalBytes0(total: Long) = total <= 0L
 
+    @Volatile var heartbeat: String = "Upload loop has not run yet."
+
     private val uploadNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** What the Drive import is doing (or why it is waiting) for a torrent; shown on its card. */

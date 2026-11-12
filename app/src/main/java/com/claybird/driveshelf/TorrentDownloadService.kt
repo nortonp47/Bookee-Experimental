@@ -24,6 +24,7 @@ class TorrentDownloadService : Service() {
         const val ACTION_START_FILE = "com.claybird.driveshelf.torrent.START_FILE"
         const val ACTION_PAUSE = "com.claybird.driveshelf.torrent.PAUSE"
         const val ACTION_RESUME = "com.claybird.driveshelf.torrent.RESUME"
+        const val ACTION_UPLOAD_NOW = "com.claybird.driveshelf.torrent.UPLOAD_NOW"
         const val EXTRA_MAGNET = "magnet"
         const val EXTRA_FILE = "torrent_file"
         private const val CHANNEL = "bookee_downloads"
@@ -42,7 +43,9 @@ class TorrentDownloadService : Service() {
             while (isActive) {
                 runCatching { TorrentEngine.enforcePausedTorrents() }
                 runCatching { TorrentEngine.applySavedSelections() }
-                runCatching { processCompletedTorrents() }
+                runCatching { processCompletedTorrents() }.onFailure {
+                    TorrentEngine.heartbeat = "Upload loop error: ${it.message ?: it.javaClass.simpleName}"
+                }
                 delay(2_000)
             }
         }
@@ -50,10 +53,18 @@ class TorrentDownloadService : Service() {
 
     private suspend fun processCompletedTorrents() {
         val now = System.currentTimeMillis()
-        TorrentEngine.snapshots().filter { it.isComplete }.forEach { torrent ->
+        val all = TorrentEngine.snapshots()
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        TorrentEngine.heartbeat = "Upload loop ran at $stamp: ${all.size} torrent(s), ${all.count { it.isComplete }} finished, " +
+            "rootFolder=${if (Store.rootId.isNullOrBlank()) "NOT SET" else "set"}"
+        all.filter { it.isComplete }.forEach { torrent ->
             if (importing.contains(torrent.id) || (retryAfter[torrent.id] ?: 0L) > now) return@forEach
-            val folder = TorrentEngine.folderForTorrent(torrent.id) ?: return@forEach
-            if (!folder.exists() || !importing.add(torrent.id)) return@forEach
+            val folder = TorrentEngine.folderForTorrent(torrent.id)
+            if (folder == null || !folder.exists()) {
+                TorrentEngine.setUploadNote(torrent.id, "Waiting: the download folder for this torrent was not found.")
+                return@forEach
+            }
+            if (!importing.add(torrent.id)) return@forEach
             try {
                 TorrentEngine.pauseTorrent(torrent.id)
                 TorrentEngine.setUploadNote(torrent.id, "Uploading to Google Drive…")
@@ -112,6 +123,7 @@ class TorrentDownloadService : Service() {
                 }
                 ACTION_PAUSE -> TorrentEngine.pauseAll()
                 ACTION_RESUME -> TorrentEngine.resumeAll()
+                ACTION_UPLOAD_NOW -> { retryAfter.clear(); TorrentEngine.start(this) }
                 else -> TorrentEngine.start(this)
             }
             val message = when (command.action) {
