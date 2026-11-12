@@ -207,6 +207,10 @@ object TorrentEngine {
         queuePrefs()?.edit()?.putString(id, JSONObject().put("kind", kind).put("value", value).toString())?.apply()
     }
 
+    /** Same check usable before the engine has ever started in this process (e.g. right after an app update). */
+    fun hasSavedDownloads(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences("torrent_queue", Context.MODE_PRIVATE).all.isNotEmpty()
+
     fun hasSavedDownloads(): Boolean = queuePrefs()?.all?.isNotEmpty() == true
 
     /** The `dn=` display name of the magnet this torrent was added with, if it had one. */

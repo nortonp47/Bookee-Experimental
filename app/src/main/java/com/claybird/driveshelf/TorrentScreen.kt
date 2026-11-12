@@ -76,6 +76,7 @@ fun TorrentScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf<List<TorrentEngine.DownloadSnapshot>>(emptyList()) }
     LaunchedEffect(Unit) {
+        ensureTorrentServiceRunning(context)
         while (true) {
             downloads = withContext(Dispatchers.IO) { TorrentEngine.snapshots() }
             delay(1000)
