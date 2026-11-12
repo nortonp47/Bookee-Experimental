@@ -260,9 +260,28 @@ object TorrentEngine {
         editor.apply()
     }
 
+    /**
+     * Keeps paused torrents paused. libtorrent can restart a paused torrent on its own (queue management of
+     * auto-managed torrents), so each pass re-applies the saved pause and says so in the engine log.
+     */
+    fun enforcePausedTorrents() {
+        allHandles().forEach { handle ->
+            runCatching {
+                val id = handle.infoHash().toString()
+                if (!isSavedPaused(id)) return@runCatching
+                val flags = handle.status().flags()
+                if (flags.and_(TorrentFlags.AUTO_MANAGED).non_zero()) handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                if (!flags.and_(TorrentFlags.PAUSED).non_zero()) {
+                    log("PAUSE_ENFORCED: ${id.take(6)} was running again after you paused it; pausing it again")
+                    handle.pause()
+                }
+            }
+        }
+    }
+
     fun pauseAll() {
         allHandles().forEach { handle ->
-            runCatching { handle.pause(); savePaused(handle.infoHash().toString(), true) }
+            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED); handle.pause(); savePaused(handle.infoHash().toString(), true) }
         }
     }
 
@@ -354,7 +373,7 @@ object TorrentEngine {
 
     fun pauseTorrent(id: String): Boolean {
         val handle = findHandle(id) ?: return false
-        return runCatching { handle.pause(); savePaused(id, true); true }.getOrDefault(false)
+        return runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED); handle.pause(); savePaused(id, true); true }.getOrDefault(false)
     }
 
     /**
