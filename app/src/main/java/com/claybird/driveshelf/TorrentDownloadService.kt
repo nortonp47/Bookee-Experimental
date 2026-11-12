@@ -125,6 +125,13 @@ class TorrentDownloadService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** Android calls this when a foreground-service time limit is hit; stopping promptly avoids a crash. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        TorrentEngine.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
     override fun onDestroy() {
         serviceScope.cancel()
         TorrentEngine.stop()
