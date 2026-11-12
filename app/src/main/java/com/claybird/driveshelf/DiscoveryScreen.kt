@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -318,11 +320,16 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                         }
                         if (item.source == DiscoverySource.Z_LIBRARY) {
                             TextButton(onClick = {
-                                scope.launch {
-                                    val target = File(context.cacheDir, "provider_downloads")
-                                    runCatching { zLibrary.download(item, target) }
-                                        .onSuccess { AppModel.importCompletedDownload(it, item.title) }
-                                        .onFailure { AppModel.setMessage("Z-Library download failed: ${it.message ?: "Unknown error"}") }
+                                AppModel.setMessage("Downloading from Z-Library…")
+                                val client = zLibrary
+                                val target = File(context.cacheDir, "provider_downloads")
+                                AppModel.launchBackground {
+                                    runCatching { client.download(item, target) }
+                                        .onSuccess { f -> withContext(Dispatchers.Main) { AppModel.importCompletedDownload(f, item.title) } }
+                                        .onFailure { e ->
+                                            if (e is kotlinx.coroutines.CancellationException) throw e
+                                            withContext(Dispatchers.Main) { AppModel.setMessage("Z-Library download failed: ${e.message ?: "Unknown error"}") }
+                                        }
                                 }
                             }) { Text("Download and import to Drive") }
                         }
