@@ -123,7 +123,8 @@ object TorrentEngine {
                     val handle = alert.handle()
                     // Take the torrent out of libtorrent's queue management so it is never held back.
                     handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
-                    handle.resume()
+                    // A torrent you paused stays paused when the service restarts or the app is relaunched.
+                    if (isSavedPaused(handle.infoHash().toString())) handle.pause() else handle.resume()
                 }.onFailure { lastError = it.message ?: "Could not start torrent." }
             }
         }
@@ -247,17 +248,52 @@ object TorrentEngine {
         }.getOrDefault(emptyList())
     }
 
+    // --- Pause state survives restarts ---------------------------------------------------------
+
+    private fun pausePrefs() = appContext?.getSharedPreferences("torrent_paused", Context.MODE_PRIVATE)
+
+    private fun isSavedPaused(id: String): Boolean = pausePrefs()?.getBoolean(id.lowercase(), false) == true
+
+    private fun savePaused(id: String, paused: Boolean) {
+        val editor = pausePrefs()?.edit() ?: return
+        if (paused) editor.putBoolean(id.lowercase(), true) else editor.remove(id.lowercase())
+        editor.apply()
+    }
+
+    /**
+     * Keeps paused torrents paused. libtorrent can restart a paused torrent on its own (queue management of
+     * auto-managed torrents), so each pass re-applies the saved pause and says so in the engine log.
+     */
+    fun enforcePausedTorrents() {
+        allHandles().forEach { handle ->
+            runCatching {
+                val id = handle.infoHash().toString()
+                if (!isSavedPaused(id)) return@runCatching
+                val flags = handle.status().flags()
+                if (flags.and_(TorrentFlags.AUTO_MANAGED).non_zero()) handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                if (!flags.and_(TorrentFlags.PAUSED).non_zero()) {
+                    log("PAUSE_ENFORCED: ${id.take(6)} was running again after you paused it; pausing it again")
+                    handle.pause()
+                }
+            }
+        }
+    }
+
     fun pauseAll() {
-        allHandles().forEach { runCatching { it.pause() } }
+        allHandles().forEach { handle ->
+            runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED); handle.pause(); savePaused(handle.infoHash().toString(), true) }
+        }
     }
 
     fun resumeAll() {
-        allHandles().forEach { runCatching { it.resume() } }
+        allHandles().forEach { handle ->
+            runCatching { handle.resume(); savePaused(handle.infoHash().toString(), false) }
+        }
     }
 
     fun resumeTorrent(id: String): Boolean {
         val handle = findHandle(id) ?: return false
-        return runCatching { handle.resume(); true }.getOrDefault(false)
+        return runCatching { handle.resume(); savePaused(id, false); true }.getOrDefault(false)
     }
 
     // --- File selection ------------------------------------------------------------------------
@@ -313,6 +349,7 @@ object TorrentEngine {
         val key = id.lowercase()
         val folder = folderForTorrent(key)
         selectionPrefs()?.edit()?.remove(key)?.apply()
+        savePaused(key, false)
         appliedSelections.remove(key)
         torrentFolders.remove(key)
         forgetEntry(key)
@@ -336,7 +373,7 @@ object TorrentEngine {
 
     fun pauseTorrent(id: String): Boolean {
         val handle = findHandle(id) ?: return false
-        return runCatching { handle.pause(); true }.getOrDefault(false)
+        return runCatching { handle.unsetFlags(TorrentFlags.AUTO_MANAGED); handle.pause(); savePaused(id, true); true }.getOrDefault(false)
     }
 
     /**
@@ -346,6 +383,7 @@ object TorrentEngine {
     fun removeTorrent(id: String): Boolean {
         torrentFolders.remove(id.lowercase())
         forgetEntry(id.lowercase())
+        savePaused(id, false)
         val manager = session ?: return false
         val handle = findHandle(id) ?: return false
         return runCatching { manager.remove(handle); true }.getOrDefault(false)
