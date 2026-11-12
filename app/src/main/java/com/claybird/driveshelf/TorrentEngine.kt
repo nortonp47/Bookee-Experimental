@@ -46,6 +46,7 @@ object TorrentEngine {
         val isPaused: Boolean,
         val isComplete: Boolean,
         val hasMetadata: Boolean = false,
+        val note: String? = null,
     )
 
     data class FileEntry(val index: Int, val path: String, val size: Long, val selected: Boolean)
@@ -91,6 +92,7 @@ object TorrentEngine {
                         isPaused = paused,
                         isComplete = complete,
                         hasMetadata = runCatching { handle.torrentFile() != null }.getOrDefault(false),
+                        note = uploadNotes[infoHash.lowercase()],
                     )
                 }.getOrNull()
             }.sortedWith(compareBy<DownloadSnapshot> { it.isComplete }.thenBy { it.name.lowercase() })
@@ -101,6 +103,14 @@ object TorrentEngine {
     }
 
     private fun totalBytes0(total: Long) = total <= 0L
+
+    private val uploadNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** What the Drive import is doing (or why it is waiting) for a torrent; shown on its card. */
+    fun setUploadNote(id: String, note: String?) {
+        if (note == null) uploadNotes.remove(id.lowercase()) else uploadNotes[id.lowercase()] = note
+        if (note != null) log("UPLOAD ${id.take(6)}: $note")
+    }
 
     private val logLines = java.util.concurrent.ConcurrentLinkedDeque<String>()
 

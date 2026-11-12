@@ -56,6 +56,7 @@ class TorrentDownloadService : Service() {
             if (!folder.exists() || !importing.add(torrent.id)) return@forEach
             try {
                 TorrentEngine.pauseTorrent(torrent.id)
+                TorrentEngine.setUploadNote(torrent.id, "Uploading to Google Drive…")
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("Uploading ${torrent.name} to Google Drive…")
                 )
@@ -72,12 +73,14 @@ class TorrentDownloadService : Service() {
                     ?: throw IllegalStateException("Torrent title is not available yet.")
                 val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder, deleteLocal = !TorrentEngine.keepLocalCopy(this))
                 TorrentEngine.removeTorrent(torrent.id)
+                TorrentEngine.setUploadNote(torrent.id, "Uploaded to Drive (${result.uploadedCount} file(s))")
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification(if (TorrentEngine.keepLocalCopy(this)) "${result.uploadedCount} file(s) uploaded to Drive. Local copy kept." else "${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
                 )
                 retryAfter.remove(torrent.id)
             } catch (e: Exception) {
                 retryAfter[torrent.id] = System.currentTimeMillis() + 60_000L
+                TorrentEngine.setUploadNote(torrent.id, "Upload waiting: ${e.message ?: "unknown problem"} (retrying every minute)")
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("Drive upload pending: ${e.message ?: "local files kept"}")
                 )
