@@ -182,7 +182,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> {
             val root = MediaItem.Builder().setMediaId(ROOT_ID)
                 .setMediaMetadata(
-                    MediaMetadata.Builder().setTitle("Bookee").setIsBrowsable(true).setIsPlayable(false)
+                    MediaMetadata.Builder().setTitle("Bookee+").setIsBrowsable(true).setIsPlayable(false)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_AUDIO_BOOKS).build(),
                 ).build()
             return Futures.immediateFuture(LibraryResult.ofItem(root, params))

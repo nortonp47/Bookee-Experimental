@@ -113,7 +113,7 @@ class TorrentDownloadService : Service() {
             val message = when (command.action) {
                 ACTION_PAUSE -> "Downloads paused"
                 ACTION_RESUME -> "Downloads resumed"
-                else -> "Bookee torrent session is running"
+                else -> "Bookee+ torrent session is running"
             }
             getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(message))
         } catch (e: Exception) {
@@ -138,7 +138,7 @@ class TorrentDownloadService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Bookee downloads")
+            .setContentTitle("Bookee+ downloads")
             .setContentText(message)
             .setContentIntent(open)
             .setOngoing(true)
@@ -148,7 +148,7 @@ class TorrentDownloadService : Service() {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(CHANNEL, "Bookee downloads", NotificationManager.IMPORTANCE_LOW)
+            val channel = NotificationChannel(CHANNEL, "Bookee+ downloads", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
