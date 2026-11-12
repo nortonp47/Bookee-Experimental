@@ -287,6 +287,7 @@ fun TorrentScreen(onBack: () -> Unit) {
                                 Text(download.status, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
                                 Text(String.format(Locale.getDefault(), "%.1f%%", download.progress * 100f), style = MaterialTheme.typography.labelMedium)
                             }
+                            download.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                             LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
