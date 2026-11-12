@@ -61,7 +61,11 @@ object TorrentEngine {
                     val status = handle.status()
                     val infoHash = handle.infoHash().toString()
                     // libtorrent names a magnet by its hash until metadata arrives (when the link has no dn=).
-                    val name = status.name().takeIf { it.isNotBlank() && !it.equals(infoHash, true) }
+                    // status().name() is only filled when asked for, so prefer the torrent's own metadata, then the
+                    // title saved with the magnet (dn=), then the placeholder.
+                    val name = runCatching { handle.torrentFile()?.name() }.getOrNull()?.takeIf { it.isNotBlank() }
+                        ?: status.name().takeIf { it.isNotBlank() && !it.equals(infoHash, true) }
+                        ?: savedTitle(infoHash)
                         ?: "Fetching torrent metadata…"
                     val total = status.totalWanted().coerceAtLeast(0L)
                     val done = status.totalWantedDone().coerceAtLeast(0L)
@@ -77,6 +81,7 @@ object TorrentEngine {
                         uploadRate = status.uploadRate().toLong(),
                         peers = status.numPeers(),
                         status = when {
+                            complete && paused -> "Finished (not seeding)"
                             status.isSeeding() -> "Seeding"
                             complete -> "Complete"
                             paused -> "Paused"
@@ -118,6 +123,15 @@ object TorrentEngine {
         override fun alert(alert: Alert<*>) {
             val name = alert.type().name
             if (interesting.any { name.contains(it) }) log("$name: ${alert.message()}")
+            if (alert is org.libtorrent4j.alerts.TorrentFinishedAlert) {
+                // Bookee+ downloads for the Drive library; it does not seed.
+                runCatching {
+                    val handle = alert.handle()
+                    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                    handle.pause()
+                    log("FINISHED: ${handle.infoHash().toString().take(6)} complete; seeding is off")
+                }
+            }
             if (alert is AddTorrentAlert) {
                 runCatching {
                     val handle = alert.handle()
@@ -182,6 +196,15 @@ object TorrentEngine {
     }
 
     fun hasSavedDownloads(): Boolean = queuePrefs()?.all?.isNotEmpty() == true
+
+    /** The `dn=` display name of the magnet this torrent was added with, if it had one. */
+    fun savedTitle(id: String): String? {
+        val raw = queuePrefs()?.getString(id.lowercase(), null) ?: return null
+        val entry = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (entry.optString("kind") != "magnet") return null
+        val dn = Regex("[?&]dn=([^&]+)").find(entry.optString("value"))?.groupValues?.get(1) ?: return null
+        return runCatching { java.net.URLDecoder.decode(dn, "UTF-8").trim() }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
 
     private fun forgetEntry(id: String) {
         queuePrefs()?.edit()?.remove(id)?.apply()
@@ -268,6 +291,12 @@ object TorrentEngine {
         allHandles().forEach { handle ->
             runCatching {
                 val id = handle.infoHash().toString()
+                val status = handle.status()
+                if (status.isSeeding() && !status.flags().and_(TorrentFlags.PAUSED).non_zero()) {
+                    handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
+                    handle.pause()
+                    log("FINISHED: ${id.take(6)} complete; seeding is off")
+                }
                 if (!isSavedPaused(id)) return@runCatching
                 val flags = handle.status().flags()
                 if (flags.and_(TorrentFlags.AUTO_MANAGED).non_zero()) handle.unsetFlags(TorrentFlags.AUTO_MANAGED)
