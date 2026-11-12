@@ -90,8 +90,11 @@ object DriveApi {
                 // Drive shortcuts: follow them to the real file/folder so nothing needs duplicating.
                 if (mime == SHORTCUT) {
                     val sd = o.optJSONObject("shortcutDetails") ?: continue
-                    id = sd.optString("targetId").ifEmpty { continue }
-                    mime = sd.optString("targetMimeType").ifEmpty { continue }
+                    val tid = sd.optString("targetId")
+                    val tmime = sd.optString("targetMimeType")
+                    if (tid.isEmpty() || tmime.isEmpty()) continue
+                    id = tid
+                    mime = tmime
                 }
                 out += DriveItem(id, o.getString("name"), mime, o.optString("size", "0").toLongOrNull() ?: 0L, o.optString("modifiedTime"))
             }
