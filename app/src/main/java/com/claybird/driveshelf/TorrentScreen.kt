@@ -76,6 +76,7 @@ fun TorrentScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var downloads by remember { mutableStateOf<List<TorrentEngine.DownloadSnapshot>>(emptyList()) }
     LaunchedEffect(Unit) {
+        ensureTorrentServiceRunning(context)
         while (true) {
             downloads = withContext(Dispatchers.IO) { TorrentEngine.snapshots() }
             delay(1000)
@@ -289,6 +290,11 @@ fun TorrentScreen(onBack: () -> Unit) {
                             }
                             download.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                             LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
+                            if (download.isComplete) {
+                                Button(onClick = { sendService(TorrentDownloadService.ACTION_UPLOAD_NOW) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Upload to Drive now")
+                                }
+                            }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = {
@@ -371,6 +377,7 @@ fun TorrentScreen(onBack: () -> Unit) {
                         Text(text.take(900), style = MaterialTheme.typography.labelSmall)
                         TextButton(onClick = { CrashLog.clear(context); crash.value = null }) { Text("Clear crash") }
                     }
+                    Text(TorrentEngine.heartbeat, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
                     val log = TorrentEngine.recentLog()
                     if (log.isEmpty()) {
                         Text("No engine events yet.", style = MaterialTheme.typography.bodySmall)

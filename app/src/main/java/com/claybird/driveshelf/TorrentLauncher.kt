@@ -37,3 +37,16 @@ fun startTorrentDownload(
         }
     }
 }
+
+/**
+ * Brings the torrent session back when downloads are saved but the service is not running (after an app
+ * update, a crash, or the phone restarting). Without it nothing resumes the queue or uploads finished files.
+ * Call only while the app is visible, since Android only allows starting the foreground service then.
+ */
+fun ensureTorrentServiceRunning(context: Context) {
+    if (TorrentEngine.isRunning() || !TorrentEngine.hasSavedDownloads(context)) return
+    runCatching {
+        val service = Intent(context, TorrentDownloadService::class.java)
+        if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(service) else context.startService(service)
+    }
+}

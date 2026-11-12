@@ -104,6 +104,8 @@ object TorrentEngine {
 
     private fun totalBytes0(total: Long) = total <= 0L
 
+    @Volatile var heartbeat: String = "Upload loop has not run yet."
+
     private val uploadNotes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** What the Drive import is doing (or why it is waiting) for a torrent; shown on its card. */
@@ -204,6 +206,10 @@ object TorrentEngine {
     private fun saveEntry(id: String, kind: String, value: String) {
         queuePrefs()?.edit()?.putString(id, JSONObject().put("kind", kind).put("value", value).toString())?.apply()
     }
+
+    /** Same check usable before the engine has ever started in this process (e.g. right after an app update). */
+    fun hasSavedDownloads(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences("torrent_queue", Context.MODE_PRIVATE).all.isNotEmpty()
 
     fun hasSavedDownloads(): Boolean = queuePrefs()?.all?.isNotEmpty() == true
 
