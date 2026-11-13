@@ -86,10 +86,10 @@ object ReaderTheme {
         } else {
             sb.append("html{overflow:hidden!important;margin:0!important;padding:0!important;width:100%!important;height:100%!important}")
             sb.append("body{margin:0!important;padding:${top}px ${mar}px ${bottom}px ${mar}px!important;box-sizing:border-box!important;")
-            sb.append("height:100vh!important;width:100vw!important;max-width:none!important;")
+            sb.append("height:var(--bkh,100vh)!important;width:100vw!important;max-width:none!important;")
             sb.append("-webkit-column-width:calc(100vw - ${2 * mar}px)!important;column-width:calc(100vw - ${2 * mar}px)!important;")
             sb.append("-webkit-column-gap:${2 * mar}px!important;column-gap:${2 * mar}px!important;column-fill:auto!important;overflow:visible!important}")
-            sb.append("img,svg,video{max-height:calc(100vh - ${top + bottom}px)!important}")
+            sb.append("img,svg,video{max-height:calc(var(--bkh,100vh) - ${top + bottom}px)!important}")
             if (p.twoPage) {
                 // Two columns per screen in landscape; a screen is still exactly 100vw wide, so paging maths is unchanged.
                 sb.append("@media (orientation:landscape){body{-webkit-column-width:calc(50vw - ${2 * mar}px)!important;column-width:calc(50vw - ${2 * mar}px)!important}")
@@ -224,8 +224,9 @@ object ReaderJs {
     else goPage(Math.floor((rect.left + window.scrollX + 1) / W()), smooth);
   }
   function gotoOffset(off, smooth){ gotoRect(rectAt(off), smooth); }
+  var lastOff = 0;
   function report(){
-    var off = firstVisible(), t = total();
+    var off = firstVisible(), t = total(); lastOff = off;
     var pg = S.scroll ? 0 : curPage(), pgs = pages();
     var atEnd = S.scroll ? (window.scrollY + H() >= document.documentElement.scrollHeight - 6) : (pg >= pgs - 1);
     BK.pos(off, t, pg, pgs, atEnd);
@@ -380,6 +381,15 @@ object ReaderJs {
       if (S.next) { var d = document.createElement('div'); d.className = 'bk-ui'; d.textContent = 'Next: ' + S.next + ' ›'; d.onclick = function(){ BK.nextSection(); }; document.body.appendChild(d); }
       if (S.prev) { var u = document.createElement('div'); u.className = 'bk-ui'; u.textContent = '‹ Previous: ' + S.prev; u.onclick = function(){ BK.prevSection(); }; document.body.insertBefore(u, document.body.firstChild); }
     }
+  });
+  // Rotation / window changes: re-measure the page height and stay on the same text.
+  document.documentElement.style.setProperty('--bkh', window.innerHeight + 'px');
+  var rzT = null;
+  window.addEventListener('resize', function(){
+    document.documentElement.style.setProperty('--bkh', window.innerHeight + 'px');
+    if (S.comic || S.scroll) return;
+    clearTimeout(rzT);
+    rzT = setTimeout(function(){ gotoOffset(lastOff, false); report(); }, 220);
   });
   window.addEventListener('load', function(){ BK.loaded(); });
 })();
