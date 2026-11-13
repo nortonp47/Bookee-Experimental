@@ -41,7 +41,7 @@ object ReaderTheme {
             sb.append("html{background:${c.bg} url(https://bookee.local/__bk/paper.jpg) !important;background-size:960px 720px!important;background-attachment:fixed!important}")
             sb.append("body{background:transparent!important}")
             sb.append("body,body *{text-shadow:0 0 .7px rgba(43,33,24,.45)}")
-            if (!p.scrollMode && p.twoPage) sb.append("@media (orientation:landscape){html{background-image:linear-gradient(to right,rgba(0,0,0,0) calc(50% - 22px),rgba(60,40,20,.16) 50%,rgba(0,0,0,0) calc(50% + 22px)),url(https://bookee.local/__bk/paper.jpg)!important;background-size:100% 100%,960px 720px!important}}")
+            if (!p.scrollMode && p.twoPage) sb.append("html.bk-two{background-image:linear-gradient(to right,rgba(0,0,0,0) calc(50% - 22px),rgba(60,40,20,.16) 50%,rgba(0,0,0,0) calc(50% + 22px)),url(https://bookee.local/__bk/paper.jpg)!important;background-size:100% 100%,960px 720px!important}")
         }
         if (env.comic) {
             sb.append("html,body{touch-action:pinch-zoom}")
@@ -93,8 +93,8 @@ object ReaderTheme {
             sb.append("img,svg,video{max-height:calc(var(--bkh,100vh) - ${top + bottom}px)!important}")
             if (p.twoPage) {
                 // Two columns per screen in landscape; a screen is still exactly 100vw wide, so paging maths is unchanged.
-                sb.append("@media (orientation:landscape){body{-webkit-column-width:calc(50vw - ${2 * mar}px)!important;column-width:calc(50vw - ${2 * mar}px)!important}")
-                sb.append("img,svg,video{max-width:calc(50vw - ${2 * mar}px)!important}}")
+                sb.append("html.bk-two body{-webkit-column-width:calc(50vw - ${2 * mar}px)!important;column-width:calc(50vw - ${2 * mar}px)!important}")
+                sb.append("html.bk-two img,html.bk-two svg,html.bk-two video{max-width:calc(50vw - ${2 * mar}px)!important}")
             }
         }
         // highlights
@@ -125,6 +125,7 @@ object ReaderHtml {
             .put("next", env.nextTitle ?: JSONObject.NULL)
             .put("prev", env.prevTitle ?: JSONObject.NULL)
             .put("vh", env.viewHeightDp.toDouble())
+            .put("two", env.prefs.twoPage && !env.prefs.scrollMode && !env.comic)
         head.appendElement("script").appendChild(DataNode("window.__bk=" + cfg.toString() + ";" + ReaderJs.SCRIPT))
         return doc.outerHtml()
     }
@@ -388,6 +389,9 @@ object ReaderJs {
   function applyH(){
     var h = (S.vh && S.vh > 100) ? S.vh : window.innerHeight;
     document.documentElement.style.setProperty('--bkh', h + 'px');
+    // Two columns only when the view is actually wider than it is tall.
+    var want = !!S.two && window.innerWidth > h;
+    if (want !== document.documentElement.classList.contains('bk-two')) document.documentElement.classList.toggle('bk-two', want);
   }
   applyH();
   var rzT = null;
