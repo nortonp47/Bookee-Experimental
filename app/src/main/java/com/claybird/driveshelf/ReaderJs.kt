@@ -116,6 +116,14 @@ object ReaderHtml {
         val root = doc.selectFirst("html")
         if (root != null && !root.hasAttr("lang") && env.prefs.hyphenate) root.attr("lang", "en")
         val head = doc.selectFirst("head") ?: (root ?: doc).prependElement("head")
+        // Fixed-layout pages declare their size in a viewport tag ("width=792, height=1152").
+        var fixedW = 0; var fixedH = 0
+        if (env.comic) {
+            val vp = doc.select("meta[name=viewport]").firstOrNull()?.attr("content").orEmpty()
+            fixedW = Regex("width\\s*=\\s*(\\d+)").find(vp)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            fixedH = Regex("height\\s*=\\s*(\\d+)").find(vp)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            doc.select("meta[name=viewport]").remove()
+        }
         head.appendElement("meta").attr("name", "viewport")
             .attr("content", if (env.comic) "width=device-width, initial-scale=1, user-scalable=yes" else "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no")
         head.appendElement("style").attr("id", "bk-style").appendChild(DataNode(ReaderTheme.css(env)))
@@ -129,11 +137,32 @@ object ReaderHtml {
             .put("vw", env.viewWidthDp.toDouble())
             .put("two", env.prefs.twoPage && !env.prefs.scrollMode && !env.comic)
         head.appendElement("script").appendChild(DataNode("window.__bk=" + cfg.toString() + ";" + ReaderJs.SCRIPT))
+        if (fixedW > 0 && fixedH > 0) {
+            head.appendElement("script").appendChild(DataNode(ReaderJs.FIT.replace("%W%", fixedW.toString()).replace("%H%", fixedH.toString())))
+        }
         return doc.outerHtml()
     }
 }
 
 object ReaderJs {
+    /** Scales a fixed-size page (e.g. 792x1152) to fit the screen and centres it. */
+    val FIT = """
+(function(){
+  var fw = %W%, fh = %H%;
+  function fit(){
+    var b = document.body; if (!b) return;
+    var c = window.__bk || {};
+    var W = c.vw > 100 ? c.vw : window.innerWidth, H = c.vh > 100 ? c.vh : window.innerHeight;
+    var s = Math.min(W / fw, H / fh);
+    b.style.cssText += ';position:absolute!important;margin:0!important;width:' + fw + 'px!important;height:' + fh + 'px!important;transform-origin:0 0;transform:scale(' + s + ');left:' + ((W - fw * s) / 2) + 'px!important;top:' + ((H - fh * s) / 2) + 'px!important;overflow:hidden';
+  }
+  window.bkFit = fit;
+  document.addEventListener('DOMContentLoaded', fit);
+  window.addEventListener('load', fit);
+  window.addEventListener('resize', fit);
+})();
+"""
+
     val SCRIPT = """
 (function(){
   var S = window.__bk || {};
@@ -403,7 +432,7 @@ object ReaderJs {
     clearTimeout(rzT);
     rzT = setTimeout(function(){ gotoOffset(lastOff, false); report(); }, 200);
   }
-  api.setSize = function(w, h){ S.vw = w; S.vh = h; applyH(); relayoutSoon(); };
+  api.setSize = function(w, h){ S.vw = w; S.vh = h; applyH(); if (window.bkFit) window.bkFit(); relayoutSoon(); };
   window.addEventListener('resize', function(){ applyH(); relayoutSoon(); });
   window.addEventListener('load', function(){ BK.loaded(); });
 })();

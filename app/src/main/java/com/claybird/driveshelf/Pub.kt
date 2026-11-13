@@ -333,7 +333,10 @@ object EpubReader {
             }
             Res(bytes, manifestMime[path]?.takeIf { it.isNotEmpty() && it != "application/xhtml+xml" } ?: PubUtil.mimeOf(path))
         }
-        return Publication(title, author, sections, toc, false, loader, { coverItem?.let { read(it.path) } }, { zip.close() })
+        // Fixed-layout (pre-paginated) books are pictures of pages with text pinned to them; they must be shown
+        // one page at a time, scaled to fit, never reflowed into columns.
+        val fixedLayout = opf.getElementsByTag("meta").any { it.attr("property") == "rendition:layout" && it.text().trim() == "pre-paginated" }
+        return Publication(title, author, sections, toc, fixedLayout, loader, { coverItem?.let { read(it.path) } }, { zip.close() })
     }
 }
 
