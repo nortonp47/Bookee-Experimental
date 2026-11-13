@@ -19,6 +19,7 @@ object ReaderTheme {
         val t = if (prefs.theme == "auto") (if (systemDark) "dark" else "paper") else prefs.theme
         return when (t) {
             "sepia" -> Colors("#f4ecd8", "#4a3a2a", "#8a4b08", false)
+            "book" -> Colors("#ece4d2", "#2b2118", "#6b3a1f", false)
             "gray" -> Colors("#cfd2d6", "#1d1f22", "#0b57d0", false)
             "dark" -> Colors("#1b1c1f", "#d4d4d8", "#8ab4f8", true)
             "black" -> Colors("#000000", "#b9b9bd", "#7aa7f0", true)
@@ -33,6 +34,14 @@ object ReaderTheme {
         sb.append("*{-webkit-tap-highlight-color:transparent}")
         sb.append("::selection{background:rgba(80,140,255,.35)}")
         sb.append("html,body{background:${c.bg}!important;visibility:hidden}")
+        val book = p.theme == "book" && !env.comic
+        if (book) {
+            // Printed-page look: paper grain, warm ink, a faint gutter shadow in a two-page spread.
+            sb.append("html{background:${c.bg} url(https://bookee.local/__bk/paper.jpg) !important;background-size:960px 720px!important;background-attachment:fixed!important}")
+            sb.append("body{background:transparent!important}")
+            sb.append("body,body *{text-shadow:0 0 .7px rgba(43,33,24,.45)}")
+            if (!p.scrollMode && p.twoPage) sb.append("@media (orientation:landscape){html{background-image:linear-gradient(to right,rgba(0,0,0,0) calc(50% - 22px),rgba(60,40,20,.16) 50%,rgba(0,0,0,0) calc(50% + 22px)),url(https://bookee.local/__bk/paper.jpg)!important;background-size:100% 100%,960px 720px!important}}")
+        }
         if (env.comic) {
             sb.append("html,body{touch-action:pinch-zoom}")
             sb.append("html,body{margin:0!important;padding:0!important;background:#000!important}")
@@ -81,6 +90,11 @@ object ReaderTheme {
             sb.append("-webkit-column-width:calc(100vw - ${2 * mar}px)!important;column-width:calc(100vw - ${2 * mar}px)!important;")
             sb.append("-webkit-column-gap:${2 * mar}px!important;column-gap:${2 * mar}px!important;column-fill:auto!important;overflow:visible!important}")
             sb.append("img,svg,video{max-height:calc(100vh - ${top + bottom}px)!important}")
+            if (p.twoPage) {
+                // Two columns per screen in landscape; a screen is still exactly 100vw wide, so paging maths is unchanged.
+                sb.append("@media (orientation:landscape){body{-webkit-column-width:calc(50vw - ${2 * mar}px)!important;column-width:calc(50vw - ${2 * mar}px)!important}")
+                sb.append("img,svg,video{max-width:calc(50vw - ${2 * mar}px)!important}}")
+            }
         }
         // highlights
         sb.append("mark.bk-hl{color:inherit!important;border-radius:2px}")

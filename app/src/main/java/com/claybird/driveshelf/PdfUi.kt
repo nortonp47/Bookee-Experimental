@@ -7,6 +7,16 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -162,28 +172,66 @@ fun PdfScreen(book: Ebook, onBack: () -> Unit) {
     }
 }
 
+private val SEPIA = ColorMatrix(floatArrayOf(
+    0.97f, 0f, 0f, 0f, 0f,
+    0f, 0.92f, 0f, 0f, 0f,
+    0f, 0f, 0.78f, 0f, 0f,
+    0f, 0f, 0f, 1f, 0f,
+))
+
 @Composable
 private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
     val ctx = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val saved = remember(book.id) { EbookStore.positions()[book.id] }
-    val start = (saved?.section ?: 0).coerceIn(0, doc.count - 1)
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = start)
+    var page by remember { mutableIntStateOf((saved?.section ?: 0).coerceIn(0, doc.count - 1)) }
+    var rp by remember { mutableStateOf(EbookStore.prefs()) }
+    fun setPrefs(p: ReaderPrefs) { rp = p; EbookStore.savePrefs(p) }
+    val colors = ReaderTheme.colors(rp, appDark())
+    val night = colors.dark
+    val sepia = !night && (rp.theme == "sepia" || rp.theme == "book")
+    val bg = when {
+        night -> Color(android.graphics.Color.parseColor(colors.bg))
+        sepia -> Color(0xFFD8CCB4)
+        else -> Color(0xFFE6E6E6)
+    }
+    val tint = when {
+        night -> ColorFilter.colorMatrix(INVERT)
+        sepia -> ColorFilter.colorMatrix(SEPIA)
+        else -> null
+    }
+    val landscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    val spread = rp.twoPage && landscape && doc.count > 1
+    // With spreads the cover sits alone, then pages pair up: [0] [1 2] [3 4] ...
+    fun spreadOf(p: Int) = if (!spread) p else if (p == 0) 0 else (p + 1) / 2
+    fun firstOf(sp: Int) = if (!spread) sp else if (sp == 0) 0 else 2 * sp - 1
+    val spreadCount = if (!spread) doc.count else 1 + doc.count / 2
+    val pager = key(spread) { rememberPagerState(initialPage = spreadOf(page).coerceIn(0, spreadCount - 1)) { spreadCount } }
+
     var chrome by remember { mutableStateOf(false) }
-    var night by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
+    var off by remember { mutableStateOf(Offset.Zero) }
     var jump by remember { mutableStateOf(false) }
     var marksDialog by remember { mutableStateOf(false) }
     var marks by remember { mutableStateOf(EbookStore.allMarks().filter { it.bookId == book.id && !it.deleted }.sortedBy { it.section }) }
     var drag by remember { mutableFloatStateOf(-1f) }
-    val hScroll = rememberScrollState()
-    val widthDp = LocalConfiguration.current.screenWidthDp
     val density = LocalDensity.current
-    val pxWidth = with(density) { (widthDp.dp * zoom).toPx() }.toInt().coerceAtLeast(200)
-    val page = listState.firstVisibleItemIndex
 
-    // Save the position as pages go by; sync on the way out.
-    LaunchedEffect(Unit) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collect { p ->
+    fun goTo(n: Int) {
+        val t = spreadOf(n.coerceIn(0, doc.count - 1))
+        scope.launch { if (rp.animate) pager.animateScrollToPage(t) else pager.scrollToPage(t) }
+    }
+    fun step(delta: Int) {
+        val t = (pager.currentPage + delta).coerceIn(0, spreadCount - 1)
+        scope.launch { if (rp.animate) pager.animateScrollToPage(t) else pager.scrollToPage(t) }
+    }
+
+    // Save the position as pages turn; sync on the way out.
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.currentPage }.collect { sp ->
+            val p = firstOf(sp).coerceIn(0, doc.count - 1)
+            page = p
+            zoom = 1f; off = Offset.Zero
             val overall = if (doc.count <= 1) 0f else p.toFloat() / (doc.count - 1)
             EbookStore.savePos(EbookPos(book.id, p, 0f, overall, p >= doc.count - 1, System.currentTimeMillis()))
             AppModel.refreshEbookState()
@@ -197,47 +245,76 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(if (night) Color.Black else Color(0xFFE6E6E6))) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                // Two-finger pinch zooms; one-finger scrolling is left alone.
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        if (ev.changes.size >= 2) {
-                            val z = ev.calculateZoom()
-                            if (z != 1f) { zoom = (zoom * z).coerceIn(1f, 4f); ev.changes.forEach { it.consume() } }
+    Box(Modifier.fillMaxSize().background(bg)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val boxW = constraints.maxWidth.toFloat()
+            val boxH = constraints.maxHeight.toFloat()
+            val slotsPerScreen = if (spread) 2 else 1
+            val slotWidthDp = with(density) { (boxW / slotsPerScreen).toDp() }
+            HorizontalPager(pager, Modifier.fillMaxSize(), userScrollEnabled = zoom <= 1.02f, beyondViewportPageCount = 1) { sp ->
+                val first = firstOf(sp)
+                val pages = if (!spread) listOf(first) else listOfNotNull(first, (first + 1).takeIf { sp != 0 && it < doc.count })
+                Row(
+                    Modifier.fillMaxSize()
+                        .pointerInput(rp.swapTaps) {
+                            detectTapGestures(onTap = { o ->
+                                val w = size.width
+                                val left = o.x < w * 0.3f
+                                val right = o.x > w * 0.7f
+                                when {
+                                    zoom > 1.02f -> chrome = !chrome
+                                    left -> step(if (rp.swapTaps) 1 else -1)
+                                    right -> step(if (rp.swapTaps) -1 else 1)
+                                    else -> chrome = !chrome
+                                }
+                            })
                         }
-                    } while (ev.changes.any { it.pressed })
-                }
-            },
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            itemsIndexed(List(doc.count) { it }) { i, _ ->
-                val bmp by produceState<Bitmap?>(null, i, pxWidth) { value = runCatching { doc.render(i, pxWidth) }.getOrNull() }
-                Box(Modifier.fillMaxWidth().horizontalScroll(hScroll)) {
-                    val b = bmp
-                    if (b != null) {
-                        Image(
-                            b.asImageBitmap(), "Page ${i + 1}",
-                            modifier = Modifier.width(widthDp.dp * zoom).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { chrome = !chrome },
-                            contentScale = ContentScale.FillWidth,
-                            colorFilter = if (night) ColorFilter.colorMatrix(INVERT) else null,
-                        )
-                    } else {
-                        Box(Modifier.width(widthDp.dp * zoom).aspectRatio(1f / doc.ratio).background(if (night) Color.DarkGray else Color.White))
+                        .pointerInput(Unit) {
+                            // Two-finger pinch zooms; one finger pans only while zoomed, otherwise the pager gets the swipe.
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                    val multi = ev.changes.size >= 2
+                                    if (multi || zoom > 1.02f) {
+                                        val z = if (multi) ev.calculateZoom() else 1f
+                                        val pan = ev.calculatePan()
+                                        if (z != 1f || pan != Offset.Zero) {
+                                            zoom = (zoom * z).coerceIn(1f, 4f)
+                                            val mx = (zoom - 1f) * boxW / 2f
+                                            val my = (zoom - 1f) * boxH / 2f
+                                            off = if (zoom <= 1.02f) Offset.Zero else Offset((off.x + pan.x).coerceIn(-mx, mx), (off.y + pan.y).coerceIn(-my, my))
+                                            ev.changes.forEach { it.consume() }
+                                        }
+                                    }
+                                } while (ev.changes.any { it.pressed })
+                            }
+                        }
+                        .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = off.x; translationY = off.y },
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    pages.forEach { i ->
+                        val pxW = (boxW / slotsPerScreen * zoom).toInt().coerceIn(300, 2600)
+                        val bmp by produceState<Bitmap?>(null, i, pxW) { value = runCatching { doc.render(i, pxW) }.getOrNull() }
+                        Box(Modifier.width(slotWidthDp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            val b = bmp
+                            if (b != null) {
+                                Image(b.asImageBitmap(), "Page ${i + 1}", Modifier.fillMaxSize(), contentScale = ContentScale.Fit, colorFilter = tint)
+                            } else {
+                                Box(Modifier.fillMaxHeight().aspectRatio(1f / doc.ratio).background(if (night) Color.DarkGray else Color.White))
+                            }
+                        }
                     }
                 }
             }
         }
 
         if (!chrome) {
+            val label = if (spread && page > 0 && page + 1 < doc.count) "${page + 1}–${page + 2} / ${doc.count}" else "${page + 1} / ${doc.count}"
             Text(
-                "${page + 1} / ${doc.count}", style = MaterialTheme.typography.labelSmall,
+                label, style = MaterialTheme.typography.labelSmall,
                 color = if (night) Color.LightGray else Color.DarkGray,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
             )
         }
 
@@ -256,7 +333,6 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
                         marks = EbookStore.allMarks().filter { it.bookId == book.id && !it.deleted }.sortedBy { it.section }
                     }) { Icon(if (here) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Bookmark this page") }
                     IconButton(onClick = { marksDialog = true }) { Icon(Icons.Filled.Bookmarks, "Bookmarks") }
-                    IconButton(onClick = { night = !night }) { Icon(Icons.Filled.DarkMode, "Night mode") }
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
@@ -264,20 +340,23 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
                 Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     val shown = if (drag >= 0f) (drag * (doc.count - 1)).toInt() else page
                     Text("Page ${shown + 1} of ${doc.count}" + if (zoom > 1.05f) " • ${(zoom * 100).toInt()}%" else "", style = MaterialTheme.typography.bodySmall)
-                    val scope = androidx.compose.runtime.rememberCoroutineScope()
                     Slider(
                         value = if (drag >= 0f) drag else if (doc.count <= 1) 0f else page.toFloat() / (doc.count - 1),
                         onValueChange = { drag = it },
                         onValueChangeFinished = {
                             val target = (drag * (doc.count - 1)).toInt()
                             drag = -1f
-                            scope.launch { listState.scrollToItem(target) }
+                            goTo(target)
                         },
                     )
-                    Row {
-                        TextButton(onClick = { zoom = 1f }) { Text("Fit width") }
-                        TextButton(onClick = { zoom = (zoom + 0.5f).coerceAtMost(4f) }) { Text("Zoom in") }
-                        TextButton(onClick = { zoom = (zoom - 0.5f).coerceAtLeast(1f) }) { Text("Zoom out") }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("auto" to "Auto", "paper" to "Paper", "sepia" to "Sepia", "book" to "Book", "gray" to "Gray", "dark" to "Dark", "black" to "Black").forEach { (k, l) ->
+                            FilterChip(rp.theme == k, { setPrefs(rp.copy(theme = k)) }, label = { Text(l) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (landscape) FilterChip(rp.twoPage, { setPrefs(rp.copy(twoPage = !rp.twoPage)) }, label = { Text("Two pages") })
+                        TextButton(onClick = { zoom = 1f; off = Offset.Zero }) { Text("Reset zoom") }
                     }
                     AudioMini()
                 }
@@ -287,17 +366,15 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
 
     if (jump) {
         var text by remember { mutableStateOf("") }
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
         AlertDialog(
             onDismissRequest = { jump = false },
             title = { Text("Go to page") },
             text = { OutlinedTextField(text, { text = it.filter(Char::isDigit) }, singleLine = true, label = { Text("1 – ${doc.count}") }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Number)) },
-            confirmButton = { TextButton(onClick = { text.toIntOrNull()?.let { n -> scope.launch { listState.scrollToItem((n - 1).coerceIn(0, doc.count - 1)) } }; jump = false }) { Text("Go") } },
+            confirmButton = { TextButton(onClick = { text.toIntOrNull()?.let { n -> goTo(n - 1) }; jump = false }) { Text("Go") } },
             dismissButton = { TextButton(onClick = { jump = false }) { Text("Cancel") } },
         )
     }
     if (marksDialog) {
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
         AlertDialog(
             onDismissRequest = { marksDialog = false },
             title = { Text("Bookmarks") },
@@ -305,7 +382,7 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
                 if (marks.isEmpty()) Text("No bookmarks yet.") else Column {
                     marks.forEach { m ->
                         ListItem(
-                            modifier = Modifier.clickable { scope.launch { listState.scrollToItem(m.section) }; marksDialog = false },
+                            modifier = Modifier.clickable { goTo(m.section); marksDialog = false },
                             headlineContent = { Text(m.label) },
                             trailingContent = {
                                 IconButton(onClick = {

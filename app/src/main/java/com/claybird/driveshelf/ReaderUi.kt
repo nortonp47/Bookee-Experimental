@@ -110,7 +110,7 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
 
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dark = isSystemInDarkTheme()
+    val dark = appDark()
     val s = remember(book.id) { ReaderSession(ctx, book, scope) }
     s.systemDark = dark
     val view = LocalView.current
@@ -493,7 +493,7 @@ private fun ReaderSettings(s: ReaderSession) {
     Column(Modifier.fillMaxWidth().height(620.dp).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Theme")
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("auto" to "Auto", "paper" to "Paper", "sepia" to "Sepia", "gray" to "Gray", "dark" to "Dark", "black" to "Black").forEach { (k, l) ->
+            listOf("auto" to "Auto", "paper" to "Paper", "sepia" to "Sepia", "book" to "Book", "gray" to "Gray", "dark" to "Dark", "black" to "Black").forEach { (k, l) ->
                 FilterChip(p.theme == k, { s.updatePrefs(p.copy(theme = k)) }, label = { Text(l) })
             }
         }
@@ -518,6 +518,7 @@ private fun ReaderSettings(s: ReaderSession) {
             SwitchRow("Override the book's styles", "Use your fonts, colours and paragraph spacing everywhere", p.overrideStyles) { s.updatePrefs(p.copy(overrideStyles = it)) }
             SwitchRow("Scroll instead of pages", null, p.scrollMode) { s.updatePrefs(p.copy(scrollMode = it)) }
         }
+        if (!p.scrollMode && !s.comic) SwitchRow("Two pages side by side when rotated", "Shows a two-page spread in landscape", p.twoPage) { s.updatePrefs(p.copy(twoPage = it)) }
         if (!p.scrollMode || s.comic) SwitchRow("Animate page turns", null, p.animate) { s.updatePrefs(p.copy(animate = it)) }
         SwitchRow("Swap left and right tap zones", null, p.swapTaps) { s.updatePrefs(p.copy(swapTaps = it)) }
         if (s.comic) SwitchRow("Right-to-left (manga)", null, p.rtl) { s.updatePrefs(p.copy(rtl = it)) }
