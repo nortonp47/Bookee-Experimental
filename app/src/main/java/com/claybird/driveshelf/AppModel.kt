@@ -49,6 +49,17 @@ object AppModel {
     val state = MutableStateFlow(UiState())
     val player = MutableStateFlow(PlayerUi())
 
+    /** True while an ebook is open for reading along with its audiobook (started from the audiobook screen). */
+    val readAlong = MutableStateFlow(false)
+
+    /** An ebook sitting in the same Drive folder as this audiobook, if any. Needs a library rescan after updating. */
+    fun ebookFor(book: Book?): Ebook? {
+        book ?: return null
+        val folder = if (book.files.size == 1 && book.files[0].id == book.id) Store.rootId else book.id
+        folder ?: return null
+        return state.value.ebooks.firstOrNull { it.folderId == folder }
+    }
+
     /** Bumps whenever the indexer learns a new duration or chapter list, so the UI recomputes. */
     val indexVersion = MutableStateFlow(0)
     private var indexJob: Job? = null

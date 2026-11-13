@@ -58,7 +58,7 @@ object Library {
                 if (k.isFolder || !EbookStore.looksLikeBook(k.name, k.size)) continue
                 val fmt = EbookStore.formatOf(k.name) ?: continue
                 val base = k.name.substringBeforeLast('.')
-                ebooks += Ebook(k.id, k.name, k.size, fmt, allImages.firstOrNull { it.name.substringBeforeLast('.').equals(base, ignoreCase = true) }?.id)
+                ebooks += Ebook(k.id, k.name, k.size, fmt, allImages.firstOrNull { it.name.substringBeforeLast('.').equals(base, ignoreCase = true) }?.id, folderId = id)
             }
             val audio = kids.filter(::isAudio).sortedWith { a, b -> natural.compare(a.name, b.name) }
             val images = kids.filter { !it.isFolder && it.mimeType.startsWith("image/") }
