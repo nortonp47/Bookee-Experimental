@@ -100,7 +100,7 @@ data class EbookMeta(val title: String, val author: String?)
 
 /** Everything the reader can be tuned with. Kept on the device; reading position and notes sync. */
 data class ReaderPrefs(
-    val theme: String = "auto",        // auto, paper, sepia, gray, dark, black
+    val theme: String = "auto",        // auto, paper, sepia, book, gray, dark, black
     val font: String = "publisher",    // publisher, serif, sans, mono
     val fontPct: Int = 100,
     val lineHeight: Float = 1.5f,
@@ -110,6 +110,7 @@ data class ReaderPrefs(
     val hyphenate: Boolean = true,
     val overrideStyles: Boolean = false,
     val scrollMode: Boolean = false,
+    val twoPage: Boolean = false,
     val animate: Boolean = true,
     val swapTaps: Boolean = false,
     val rtl: Boolean = false,
@@ -221,6 +222,7 @@ object EbookStore {
             hyphenate = sp.getBoolean("p_hyph", d.hyphenate),
             overrideStyles = sp.getBoolean("p_override", d.overrideStyles),
             scrollMode = sp.getBoolean("p_scroll", d.scrollMode),
+            twoPage = sp.getBoolean("p_two", d.twoPage),
             animate = sp.getBoolean("p_anim", d.animate),
             swapTaps = sp.getBoolean("p_swap", d.swapTaps),
             rtl = sp.getBoolean("p_rtl", d.rtl),
@@ -236,7 +238,7 @@ object EbookStore {
             .putString("p_theme", p.theme).putString("p_font", p.font).putInt("p_fontpct", p.fontPct)
             .putFloat("p_lh", p.lineHeight).putInt("p_margin", p.marginDp).putFloat("p_para", p.paraSpacing)
             .putString("p_align", p.align).putBoolean("p_hyph", p.hyphenate).putBoolean("p_override", p.overrideStyles)
-            .putBoolean("p_scroll", p.scrollMode).putBoolean("p_anim", p.animate).putBoolean("p_swap", p.swapTaps)
+            .putBoolean("p_scroll", p.scrollMode).putBoolean("p_two", p.twoPage).putBoolean("p_anim", p.animate).putBoolean("p_swap", p.swapTaps)
             .putBoolean("p_rtl", p.rtl).putFloat("p_bright", p.brightness).putBoolean("p_keepon", p.keepOn)
             .putFloat("p_tts", p.ttsRate)
             .apply()

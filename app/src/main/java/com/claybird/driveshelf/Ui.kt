@@ -1299,6 +1299,14 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
         title = { Text("Settings") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Appearance", style = MaterialTheme.typography.titleSmall)
+                val appMode by AppTheme.mode.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (k, l) ->
+                        FilterChip(selected = appMode == k, onClick = { AppTheme.set(k) }, label = { Text(l) })
+                    }
+                }
+                Text("Reader page colors, including the paper-style Book theme, are in the reader's settings.", style = MaterialTheme.typography.bodySmall)
                 Text("Search providers", style = MaterialTheme.typography.titleSmall)
                 listOf("z_library" to "Z-Library", "audiobook_bay" to "AudiobookBay", "open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive", "torznab" to "Torznab indexer").forEach { (key, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

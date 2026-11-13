@@ -245,6 +245,10 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
         val uri = req.url
         val empty = { code: Int -> WebResourceResponse("text/plain", "utf-8", code, "Not found", emptyMap(), ByteArrayInputStream(ByteArray(0))) }
         if (uri.host != "bookee.local") return empty(404)
+        if (uri.encodedPath == "/__bk/paper.jpg") {
+            val bytes = runCatching { ctx.assets.open("paper.jpg").use { it.readBytes() } }.getOrNull() ?: return empty(404)
+            return WebResourceResponse("image/jpeg", null, 200, "OK", mapOf("Cache-Control" to "max-age=86400"), ByteArrayInputStream(bytes))
+        }
         val p = pub ?: return empty(404)
         val path = PubUtil.norm(Uri.decode(uri.encodedPath ?: ""))
         val res = p.resource(path) ?: return empty(404)
