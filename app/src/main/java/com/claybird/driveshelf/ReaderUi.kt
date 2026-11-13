@@ -215,17 +215,6 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
             SelectionBar(s, Modifier.align(Alignment.BottomCenter))
         }
 
-        if (s.speaking) {
-            Surface(Modifier.align(Alignment.TopCenter).padding(top = 40.dp), shape = CircleShape, tonalElevation = 6.dp) {
-                Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { s.stopSpeak() }) { Icon(Icons.Filled.Stop, "Stop reading aloud") }
-                    listOf(0.8f, 1f, 1.25f, 1.5f).forEach { r ->
-                        FilterChip(selected = s.prefs.ttsRate == r, onClick = { s.setTtsRate(r) }, label = { Text("${r}x") }, modifier = Modifier.padding(horizontal = 2.dp))
-                    }
-                }
-            }
-        }
-
         s.toast?.let {
             Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 90.dp), shape = CircleShape, tonalElevation = 6.dp) {
                 Text(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -268,14 +257,6 @@ private fun ReaderBottomBar(s: ReaderSession) {
                 "${(shown * 100).toInt()}%$left" + if (s.pageLabel.isNotEmpty()) " • page ${s.pageLabel}" else "",
                 style = MaterialTheme.typography.bodySmall,
             )
-            if (!s.comic) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { s.toggleSpeak() }) {
-                        Icon(Icons.Filled.VolumeUp, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (s.speaking) "Stop reading aloud" else "Read aloud")
-                    }
-                }
-            }
             AudioMini()
         }
     }
