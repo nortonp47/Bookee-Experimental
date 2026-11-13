@@ -17,16 +17,19 @@ data class Ebook(
     val size: Long,
     val format: String,
     val coverId: String? = null,
+    /** Drive folder this file was found in, so it can be paired with an audiobook in the same folder. */
+    val folderId: String? = null,
 ) {
     /** File name without the extension, the fallback title until the book's own metadata is read. */
     val fileTitle: String get() = name.substringBeforeLast('.').replace('_', ' ').trim()
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("n", name).put("s", size).put("f", format).apply {
         coverId?.let { put("c", it) }
+        folderId?.let { put("p", it) }
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = Ebook(o.getString("id"), o.getString("n"), o.optLong("s"), o.optString("f"), o.optString("c").ifEmpty { null })
+        fun fromJson(o: JSONObject) = Ebook(o.getString("id"), o.getString("n"), o.optLong("s"), o.optString("f"), o.optString("c").ifEmpty { null }, o.optString("p").ifEmpty { null })
     }
 }
 

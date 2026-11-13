@@ -266,7 +266,8 @@ private fun ReaderBottomBar(s: ReaderSession) {
 @Composable
 fun AudioMini() {
     val p by AppModel.player.collectAsState()
-    if (!p.hasMedia) return
+    val along by AppModel.readAlong.collectAsState()
+    if (!along || !p.hasMedia) return
     Column {
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

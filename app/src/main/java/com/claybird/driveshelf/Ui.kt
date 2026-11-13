@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -139,14 +140,27 @@ fun App(onSignIn: () -> Unit) {
     var screen by remember { mutableStateOf("library") }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var reading by remember { mutableStateOf<Ebook?>(null) }
+    var alongFromPlayer by remember { mutableStateOf(false) }
     BackHandler(enabled = screen != "library") { screen = "library" }
     val prompts by AppModel.finishPrompts.collectAsState()
     val appState by AppModel.state.collectAsState()
     val promptBook = prompts.firstNotNullOfOrNull { id -> appState.books.firstOrNull { it.id == id } }
     if (promptBook != null) FinishedOfflineDialog(promptBook)
     when (screen) {
-        "reader" -> reading?.let { ReaderScreen(it, onBack = { screen = "library"; AppModel.refreshEbookState() }) }
-        "player" -> PlayerScreen(onBack = { screen = "library" })
+        "reader" -> reading?.let {
+            ReaderScreen(it, onBack = {
+                screen = if (alongFromPlayer) "player" else "library"
+                alongFromPlayer = false
+                AppModel.readAlong.value = false
+                AppModel.refreshEbookState()
+            })
+        }
+        "player" -> PlayerScreen(onBack = { screen = "library" }, onReadAlong = { e ->
+            AppModel.readAlong.value = true
+            alongFromPlayer = true
+            reading = e
+            screen = "reader"
+        })
         "picker" -> PickerScreen(onDone = { screen = "library" })
         "manage" -> ManageScreen(onBack = { screen = "library" })
         "discover" -> DiscoveryScreen(onBack = { screen = "library" })
@@ -1532,7 +1546,7 @@ private fun artScheme(b: Bitmap): ColorScheme {
 }
 
 @Composable
-private fun PlayerScreen(onBack: () -> Unit) {
+private fun PlayerScreen(onBack: () -> Unit, onReadAlong: (Ebook) -> Unit) {
     val ctx = LocalContext.current
     val p by AppModel.player.collectAsState()
     val s by AppModel.state.collectAsState()
@@ -1543,12 +1557,12 @@ private fun PlayerScreen(onBack: () -> Unit) {
         value = art?.let { b -> withContext(Dispatchers.Default) { runCatching { artScheme(b) }.getOrNull() } }
     }
     MaterialTheme(colorScheme = scheme ?: MaterialTheme.colorScheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {
-        PlayerContent(onBack, art)
+        PlayerContent(onBack, art, onReadAlong)
     }
 }
 
 @Composable
-private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
+private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook) -> Unit) {
     val p by AppModel.player.collectAsState()
     val s by AppModel.state.collectAsState()
     val c = AppModel.controller
@@ -1729,6 +1743,10 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?) {
                 }
                 IconButton(onClick = { AppModel.addBookmark() }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark", Modifier.size(28.dp)) }
                 IconButton(onClick = { sheet = true }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Bookmarks, "Bookmarks and parts", Modifier.size(28.dp)) }
+                val along = remember(book?.id, s.ebooks) { AppModel.ebookFor(book) }
+                if (along != null) {
+                    IconButton(onClick = { onReadAlong(along) }, modifier = Modifier.size(48.dp)) { Icon(Icons.AutoMirrored.Filled.MenuBook, "Read along in the ebook", Modifier.size(28.dp)) }
+                }
             }
             Spacer(Modifier.height(12.dp))
         }
