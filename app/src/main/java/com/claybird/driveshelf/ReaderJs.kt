@@ -10,6 +10,7 @@ class ReaderEnv(
     val comic: Boolean,
     val nextTitle: String?,
     val prevTitle: String?,
+    val viewHeightDp: Float = 0f,
 )
 
 object ReaderTheme {
@@ -123,6 +124,7 @@ object ReaderHtml {
             .put("anim", env.prefs.animate)
             .put("next", env.nextTitle ?: JSONObject.NULL)
             .put("prev", env.prevTitle ?: JSONObject.NULL)
+            .put("vh", env.viewHeightDp.toDouble())
         head.appendElement("script").appendChild(DataNode("window.__bk=" + cfg.toString() + ";" + ReaderJs.SCRIPT))
         return doc.outerHtml()
     }
@@ -382,15 +384,20 @@ object ReaderJs {
       if (S.prev) { var u = document.createElement('div'); u.className = 'bk-ui'; u.textContent = '‹ Previous: ' + S.prev; u.onclick = function(){ BK.prevSection(); }; document.body.insertBefore(u, document.body.firstChild); }
     }
   });
-  // Rotation / window changes: re-measure the page height and stay on the same text.
-  document.documentElement.style.setProperty('--bkh', window.innerHeight + 'px');
+  // Page height: trust the height Android measured for the WebView, fall back to the viewport.
+  function applyH(){
+    var h = (S.vh && S.vh > 100) ? S.vh : window.innerHeight;
+    document.documentElement.style.setProperty('--bkh', h + 'px');
+  }
+  applyH();
   var rzT = null;
-  window.addEventListener('resize', function(){
-    document.documentElement.style.setProperty('--bkh', window.innerHeight + 'px');
+  function relayoutSoon(){
     if (S.comic || S.scroll) return;
     clearTimeout(rzT);
-    rzT = setTimeout(function(){ gotoOffset(lastOff, false); report(); }, 220);
-  });
+    rzT = setTimeout(function(){ gotoOffset(lastOff, false); report(); }, 200);
+  }
+  api.setHeight = function(h){ S.vh = h; applyH(); relayoutSoon(); };
+  window.addEventListener('resize', function(){ applyH(); relayoutSoon(); });
   window.addEventListener('load', function(){ BK.loaded(); });
 })();
 """
