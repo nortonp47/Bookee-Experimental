@@ -142,6 +142,19 @@ fun App(onSignIn: () -> Unit) {
     var reading by remember { mutableStateOf<Ebook?>(null) }
     var alongFromPlayer by remember { mutableStateOf(false) }
     BackHandler(enabled = screen != "library") { screen = "library" }
+    // The reader hides the system bars; make sure every other screen gets them (and their insets) back.
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(screen) {
+        if (screen != "reader") {
+            val w = (hostView.context as? android.app.Activity)?.window
+            if (w != null) {
+                androidx.core.view.WindowCompat.getInsetsController(w, hostView).show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                androidx.core.view.ViewCompat.requestApplyInsets(hostView)
+                delay(350)
+                androidx.core.view.ViewCompat.requestApplyInsets(hostView)
+            }
+        }
+    }
     val prompts by AppModel.finishPrompts.collectAsState()
     val appState by AppModel.state.collectAsState()
     val promptBook = prompts.firstNotNullOfOrNull { id -> appState.books.firstOrNull { it.id == id } }

@@ -11,6 +11,7 @@ class ReaderEnv(
     val nextTitle: String?,
     val prevTitle: String?,
     val viewHeightDp: Float = 0f,
+    val viewWidthDp: Float = 0f,
 )
 
 object ReaderTheme {
@@ -87,14 +88,14 @@ object ReaderTheme {
         } else {
             sb.append("html{overflow:hidden!important;margin:0!important;padding:0!important;width:100%!important;height:100%!important}")
             sb.append("body{margin:0!important;padding:${top}px ${mar}px ${bottom}px ${mar}px!important;box-sizing:border-box!important;")
-            sb.append("height:var(--bkh,100vh)!important;width:100vw!important;max-width:none!important;")
-            sb.append("-webkit-column-width:calc(100vw - ${2 * mar}px)!important;column-width:calc(100vw - ${2 * mar}px)!important;")
+            sb.append("height:var(--bkh,100vh)!important;width:var(--bkw,100vw)!important;max-width:none!important;")
+            sb.append("-webkit-column-width:calc(var(--bkw,100vw) - ${2 * mar}px)!important;column-width:calc(var(--bkw,100vw) - ${2 * mar}px)!important;")
             sb.append("-webkit-column-gap:${2 * mar}px!important;column-gap:${2 * mar}px!important;column-fill:auto!important;overflow:visible!important}")
             sb.append("img,svg,video{max-height:calc(var(--bkh,100vh) - ${top + bottom}px)!important}")
             if (p.twoPage) {
                 // Two columns per screen in landscape; a screen is still exactly 100vw wide, so paging maths is unchanged.
-                sb.append("html.bk-two body{-webkit-column-width:calc(50vw - ${2 * mar}px)!important;column-width:calc(50vw - ${2 * mar}px)!important}")
-                sb.append("html.bk-two img,html.bk-two svg,html.bk-two video{max-width:calc(50vw - ${2 * mar}px)!important}")
+                sb.append("html.bk-two body{-webkit-column-width:calc(var(--bkw,100vw) / 2 - ${2 * mar}px)!important;column-width:calc(var(--bkw,100vw) / 2 - ${2 * mar}px)!important}")
+                sb.append("html.bk-two img,html.bk-two svg,html.bk-two video{max-width:calc(var(--bkw,100vw) / 2 - ${2 * mar}px)!important}")
             }
         }
         // highlights
@@ -125,6 +126,7 @@ object ReaderHtml {
             .put("next", env.nextTitle ?: JSONObject.NULL)
             .put("prev", env.prevTitle ?: JSONObject.NULL)
             .put("vh", env.viewHeightDp.toDouble())
+            .put("vw", env.viewWidthDp.toDouble())
             .put("two", env.prefs.twoPage && !env.prefs.scrollMode && !env.comic)
         head.appendElement("script").appendChild(DataNode("window.__bk=" + cfg.toString() + ";" + ReaderJs.SCRIPT))
         return doc.outerHtml()
@@ -182,7 +184,7 @@ object ReaderJs {
     var rs = r.getClientRects();
     return rs.length ? rs[0] : r.getBoundingClientRect();
   }
-  function W(){ return window.innerWidth; }
+  function W(){ return (S.vw && S.vw > 100) ? S.vw : window.innerWidth; }
   function H(){ return window.innerHeight; }
   function pages(){ if (S.scroll) return 1; return Math.max(1, Math.round(document.documentElement.scrollWidth / W())); }
   function curPage(){ return Math.round(window.scrollX / W()); }
@@ -389,8 +391,9 @@ object ReaderJs {
   function applyH(){
     var h = (S.vh && S.vh > 100) ? S.vh : window.innerHeight;
     document.documentElement.style.setProperty('--bkh', h + 'px');
+    document.documentElement.style.setProperty('--bkw', W() + 'px');
     // Two columns only when the view is actually wider than it is tall.
-    var want = !!S.two && window.innerWidth > h;
+    var want = !!S.two && W() > h;
     if (want !== document.documentElement.classList.contains('bk-two')) document.documentElement.classList.toggle('bk-two', want);
   }
   applyH();
@@ -400,7 +403,7 @@ object ReaderJs {
     clearTimeout(rzT);
     rzT = setTimeout(function(){ gotoOffset(lastOff, false); report(); }, 200);
   }
-  api.setHeight = function(h){ S.vh = h; applyH(); relayoutSoon(); };
+  api.setSize = function(w, h){ S.vw = w; S.vh = h; applyH(); relayoutSoon(); };
   window.addEventListener('resize', function(){ applyH(); relayoutSoon(); });
   window.addEventListener('load', function(){ BK.loaded(); });
 })();
