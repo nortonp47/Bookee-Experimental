@@ -46,10 +46,10 @@ import java.io.FileOutputStream
 @SuppressLint("ViewConstructor")
 class BkWebView(context: Context) : WebView(context) {
     /** Reports the measured height in dp whenever the view is resized. */
-    var onHeight: ((Float) -> Unit)? = null
+    var onSize: ((Float, Float) -> Unit)? = null
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        if (h > 0) onHeight?.invoke(h / resources.displayMetrics.density)
+        if (h > 0 && w > 0) onSize?.invoke(w / resources.displayMetrics.density, h / resources.displayMetrics.density)
     }
     override fun startActionMode(callback: ActionMode.Callback?): ActionMode? = super.startActionMode(quiet(callback))
     override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? = super.startActionMode(quiet(callback), type)
@@ -92,6 +92,7 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
     var prefs by mutableStateOf(EbookStore.prefs())
     var systemDark = false
     @Volatile private var viewHeightDp = 0f
+    @Volatile private var viewWidthDp = 0f
     var chrome by mutableStateOf(false)
     var sheet by mutableStateOf<String?>(null)    // contents, search, settings
     var toast by mutableStateOf<String?>(null)
@@ -230,9 +231,10 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
         wv.overScrollMode = View.OVER_SCROLL_NEVER
         wv.setBackgroundColor(Color.parseColor(colors.bg))
         wv.addJavascriptInterface(Bridge(), "BK")
-        wv.onHeight = { dp ->
-            viewHeightDp = dp
-            wv.evaluateJavascript("window.bk&&bk.setHeight($dp)", null)
+        wv.onSize = { wDp, hDp ->
+            viewWidthDp = wDp
+            viewHeightDp = hDp
+            wv.evaluateJavascript("window.bk&&bk.setSize($wDp,$hDp)", null)
         }
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = serve(request)
@@ -266,7 +268,7 @@ class ReaderSession(private val ctx: Context, val book: Ebook, private val scope
         val idx = p.sectionIndex(path)
         val headers = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store")
         if (idx >= 0) {
-            val env = ReaderEnv(prefs, systemDark, p.comic, if (idx + 1 < p.sections.size) p.titleOf(idx + 1) else null, if (idx > 0) p.titleOf(idx - 1) else null, viewHeightDp)
+            val env = ReaderEnv(prefs, systemDark, p.comic, if (idx + 1 < p.sections.size) p.titleOf(idx + 1) else null, if (idx > 0) p.titleOf(idx - 1) else null, viewHeightDp, viewWidthDp)
             val html = ReaderHtml.prepare(PubUtil.decode(res.bytes), env)
             return WebResourceResponse("text/html", "utf-8", 200, "OK", headers, ByteArrayInputStream(html.toByteArray(Charsets.UTF_8)))
         }
