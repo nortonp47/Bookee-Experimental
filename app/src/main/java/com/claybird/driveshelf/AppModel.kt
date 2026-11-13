@@ -519,6 +519,29 @@ object AppModel {
 
     private fun refreshEbookStatePins(@Suppress("UNUSED_PARAMETER") id: String) = refreshEbookState()
 
+    // ---- ebook housekeeping ----
+
+    fun markEbookRead(book: Ebook, read: Boolean) {
+        val old = EbookStore.positions()[book.id]
+        EbookStore.savePos(EbookPos(book.id, old?.section ?: 0, 0f, if (read) 1f else 0f, read, System.currentTimeMillis()))
+        refreshEbookState()
+        scope.launch(Dispatchers.IO) { runCatching { EbookSync.run() } }
+    }
+
+    /** Trashes the ebook file in Drive and drops it from the list. */
+    fun deleteEbookFromDrive(book: Ebook) {
+        scope.launch(Dispatchers.IO) {
+            runCatching { DriveApi.trash(book.id) }
+                .onSuccess {
+                    withContext(Dispatchers.Main) {
+                        state.value = state.value.copy(ebooks = state.value.ebooks.filter { it.id != book.id })
+                        setMessage("Moved to the Drive trash.")
+                    }
+                }
+                .onFailure { e -> withContext(Dispatchers.Main) { setMessage(e.message ?: "Could not delete.") } }
+        }
+    }
+
     // ---- hidden books ----
 
     /** Hide or show many books at once. Syncs through this Google account's own Drive app data. */

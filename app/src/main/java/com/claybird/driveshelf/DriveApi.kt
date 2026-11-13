@@ -276,6 +276,16 @@ object DriveApi {
         return createFolder(rootId, wanted)
     }
 
+    /** Moves a file to the Drive trash (recoverable there for 30 days). */
+    fun trash(id: String) {
+        val req = Request.Builder().url("$BASE/files/$id?fields=id&supportsAllDrives=true")
+            .header("X-Bookee-Write", "1")
+            .patch("""{"trashed":true}""".toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("Drive would not delete it (HTTP ${r.code}). This account may only have view access to the file.")
+        }
+    }
+
     /** Creates a book folder in Drive. */
     fun createFolder(parentId: String, name: String): DriveItem {
         val meta = JSONObject().put("name", name).put("mimeType", FOLDER).put("parents", JSONArray().put(parentId))
