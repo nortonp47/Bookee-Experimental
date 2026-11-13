@@ -2,6 +2,15 @@ package com.claybird.driveshelf
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -258,8 +267,26 @@ fun DiscoveryScreen(onBack: () -> Unit) {
             items(results, key = { it.id }) { item ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium)
-                        item.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            val coverUrl = item.coverUrl
+                            if (coverUrl != null) {
+                                val bmp by produceState<android.graphics.Bitmap?>(null, coverUrl) {
+                                    value = runCatching { Covers.webBitmap(context.applicationContext, coverUrl) }.getOrNull()
+                                }
+                                Box(
+                                    Modifier.size(width = 72.dp, height = 104.dp).clip(RoundedCornerShape(6.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                ) {
+                                    bmp?.let {
+                                        Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                    }
+                                }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                item.author?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                            }
+                        }
                         Text(item.source.name.replace('_', ' '), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
                         Text("FORMAT  ·  ${item.format?.takeIf { it.isNotBlank() } ?: extractFileFormat(item.title) ?: "Not provided by source"}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                         Row {

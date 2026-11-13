@@ -130,6 +130,12 @@ object Covers {
         return ensureWeb(ctx, url)
     }
 
+    /** Thumbnail for a search result's remote cover URL (cached on disk like other covers). */
+    suspend fun webBitmap(ctx: Context, url: String): Bitmap? = withContext(Dispatchers.IO) {
+        val f = ensureWeb(ctx, url) ?: return@withContext null
+        mem.get(f.path) ?: BitmapFactory.decodeFile(f.path)?.also { mem.put(f.path, it) }
+    }
+
     suspend fun bitmap(ctx: Context, book: Book): Bitmap? {
         val f = fileFor(ctx, book) ?: return null
         mem.get(f.path)?.let { return it }
