@@ -91,6 +91,15 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<DiscoveryResult>>(emptyList()) }
+    var sortMode by remember { mutableStateOf("relevance") } // relevance, newest, oldest
+    val shownResults = remember(results, sortMode) {
+        fun yearOf(r: DiscoveryResult): Int? = r.publishedAt?.let { Regex("(?:1[5-9]|20)\\d{2}").find(it)?.value?.toIntOrNull() }
+        when (sortMode) {
+            "newest" -> results.sortedWith(compareByDescending<DiscoveryResult> { yearOf(it) != null }.thenByDescending { yearOf(it) ?: 0 })
+            "oldest" -> results.sortedWith(compareByDescending<DiscoveryResult> { yearOf(it) != null }.thenBy { yearOf(it) ?: 0 })
+            else -> results
+        }
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var searched by remember { mutableStateOf(false) }
@@ -261,10 +270,17 @@ fun DiscoveryScreen(onBack: () -> Unit) {
             }
             if (results.isNotEmpty()) {
                 item {
-                    Text("${results.size} results", style = MaterialTheme.typography.titleSmall)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${results.size} results", style = MaterialTheme.typography.titleSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("relevance" to "Relevance", "newest" to "Newest year", "oldest" to "Oldest year").forEach { (k, l) ->
+                                FilterChip(selected = sortMode == k, onClick = { sortMode = k }, label = { Text(l) })
+                            }
+                        }
+                    }
                 }
             }
-            items(results, key = { it.id }) { item ->
+            items(shownResults, key = { it.id }) { item ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
