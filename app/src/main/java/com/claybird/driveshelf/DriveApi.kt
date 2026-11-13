@@ -70,6 +70,18 @@ object DriveApi {
         }
     }
 
+    @Volatile var shortcutsSeen = 0
+    @Volatile var shortcutsBroken = 0
+
+    private val openable = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /** True if this account can read the shortcut's target (shortcuts don't grant access by themselves). */
+    private fun canOpen(id: String): Boolean = openable.getOrPut(id) {
+        runCatching {
+            client.newCall(Request.Builder().url("$BASE/files/$id?fields=id&supportsAllDrives=true").build()).execute().use { it.isSuccessful }
+        }.getOrDefault(false)
+    }
+
     private fun list(query: String): List<DriveItem> {
         val out = mutableListOf<DriveItem>()
         var page: String? = null
@@ -92,7 +104,9 @@ object DriveApi {
                     val sd = o.optJSONObject("shortcutDetails") ?: continue
                     val tid = sd.optString("targetId")
                     val tmime = sd.optString("targetMimeType")
-                    if (tid.isEmpty() || tmime.isEmpty()) continue
+                    if (tid.isEmpty() || tmime.isEmpty()) { shortcutsBroken++; continue }
+                    shortcutsSeen++
+                    if (!canOpen(tid)) { shortcutsBroken++; continue }
                     id = tid
                     mime = tmime
                 }

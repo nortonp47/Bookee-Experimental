@@ -49,6 +49,8 @@ object Library {
     suspend fun scan(rootId: String, rootName: String): List<Book> = withContext(Dispatchers.IO) {
         val out = mutableListOf<Book>()
         val ebooks = mutableListOf<Ebook>()
+        DriveApi.shortcutsSeen = 0
+        DriveApi.shortcutsBroken = 0
         fun walk(id: String, name: String, depth: Int) {
             val kids = DriveApi.listChildren(id)
             val allImages = kids.filter { !it.isFolder && it.mimeType.startsWith("image/") }
@@ -75,6 +77,15 @@ object Library {
             }
         }
         walk(rootId, rootName, 0)
+        if (DriveApi.shortcutsSeen > 0 || DriveApi.shortcutsBroken > 0) {
+            val bad = DriveApi.shortcutsBroken
+            withContext(Dispatchers.Main) {
+                AppModel.setMessage(
+                    "Followed ${DriveApi.shortcutsSeen - bad} Drive shortcut(s)" +
+                        if (bad > 0) "; $bad could not be opened by this Google account (share the original with it)." else "."
+                )
+            }
+        }
         lastEbooks = ebooks.sortedBy { it.fileTitle.lowercase() }
         out.sortedBy { it.title.lowercase() }
     }
