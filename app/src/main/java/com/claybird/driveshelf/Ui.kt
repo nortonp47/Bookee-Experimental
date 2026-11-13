@@ -867,6 +867,17 @@ private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -
         pos.finished -> "Finished"
         else -> "${(pos.overall * 100).toInt()}% read"
     }
+    var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete from Drive?") },
+            text = { Text("\"$title\" moves to the Drive trash for everyone using this folder. You can restore it from Drive's trash for 30 days.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; AppModel.deleteEbookFromDrive(book) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
         leadingContent = { EbookCover(book, 56.dp) },
@@ -881,11 +892,25 @@ private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -
             }
         },
         trailingContent = {
-            IconButton(onClick = { AppModel.toggleEbookPin(book) }) {
-                when {
-                    book.id in downloading -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                    pinned -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
-                    else -> Icon(Icons.Filled.Download, "Save offline")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { AppModel.toggleEbookPin(book) }) {
+                    when {
+                        book.id in downloading -> CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        pinned -> Icon(Icons.Filled.DownloadDone, "Saved offline. Tap to remove.")
+                        else -> Icon(Icons.Filled.Download, "Save offline")
+                    }
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        if (pos?.finished == true) {
+                            DropdownMenuItem(text = { Text("Mark as unread") }, onClick = { menu = false; AppModel.markEbookRead(book, false) })
+                        } else {
+                            DropdownMenuItem(text = { Text("Mark as read") }, onClick = { menu = false; AppModel.markEbookRead(book, true) })
+                        }
+                        DropdownMenuItem(text = { Text("Remove from library") }, onClick = { menu = false; AppModel.setHidden(listOf(book.id), true) })
+                        DropdownMenuItem(text = { Text("Delete from Drive\u2026") }, onClick = { menu = false; confirmDelete = true })
+                    }
                 }
             }
         },
