@@ -554,10 +554,10 @@ object AppModel {
     }
 
     /** Drive refuses trashing until the write permission is granted; ask first, then run [block]. */
-    private fun withWriteAccess(block: () -> Unit) {
+    fun withWriteAccess(block: () -> Unit) {
         val ask = requestWriteAccess
         if (ask == null) { block(); return }
-        ask { granted -> if (granted) block() else setMessage("Drive permission was not granted, so nothing was deleted.") }
+        ask { granted -> if (granted) block() else setMessage("Drive permission was not granted, so nothing was changed.") }
     }
 
     /** Trashes the audiobook's folder (or file) in Drive and drops it from the shelf. */
