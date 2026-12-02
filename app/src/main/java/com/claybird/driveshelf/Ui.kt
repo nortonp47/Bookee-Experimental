@@ -1518,9 +1518,17 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Find missing covers online")
-                        Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
+                        Text("Sends only the title (and author, if known) to Audible, Apple and audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
+                }
+                var review by remember { mutableStateOf(Store.reviewUploads) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Review torrents before uploading")
+                        Text("Shows how a download will be split into books, with names and covers you can edit", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = review, onCheckedChange = { review = it; Store.reviewUploads = it })
                 }
                 var bg by remember { mutableStateOf(EbookStore.indexInBackground) }
                 Row(verticalAlignment = Alignment.CenterVertically) {

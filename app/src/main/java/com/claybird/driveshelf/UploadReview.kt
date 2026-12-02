@@ -1,0 +1,210 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.claybird.driveshelf
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.io.File
+
+/** One book the app plans to create in Drive, as the person sees and edits it. */
+data class ReviewBook(
+    val id: Int,
+    val title: String,
+    val author: String,
+    val fromName: String,
+    val match: Covers.Meta?,
+    val files: List<File>,
+    val include: Boolean = true,
+)
+
+/** A finished torrent waiting for the person to confirm how it will be filed. */
+class Review(val torrentId: String, val torrentName: String, initial: List<ReviewBook>) {
+    val books = mutableStateListOf<ReviewBook>().apply { addAll(initial) }
+    var decision by mutableIntStateOf(UploadReview.PENDING)
+    private var nextId = (initial.maxOfOrNull { it.id } ?: 0) + 1
+    fun newId() = nextId++
+
+    fun approvedPlan(): List<PlannedBook> =
+        books.filter { it.include && it.files.isNotEmpty() }
+            .map { PlannedBook(it.title.replace('/', '-').trim().ifBlank { it.fromName }, it.files, it.author) }
+}
+
+object UploadReview {
+    const val PENDING = 0
+    const val APPROVED = 1
+    const val SKIPPED = 2
+
+    val pending = mutableStateMapOf<String, Review>()
+
+    fun update(r: Review, id: Int, change: (ReviewBook) -> ReviewBook) {
+        val i = r.books.indexOfFirst { it.id == id }
+        if (i >= 0) r.books[i] = change(r.books[i])
+    }
+
+    /** Moves one file to another book, or to a new book when [toId] is null. Empty books disappear. */
+    fun move(r: Review, file: File, fromId: Int, toId: Int?) {
+        val from = r.books.indexOfFirst { it.id == fromId }
+        if (from < 0) return
+        val src = r.books[from]
+        r.books[from] = src.copy(files = src.files - file)
+        if (toId == null) {
+            val t = BookGrouper.cleanTitle(file.nameWithoutExtension)
+            r.books.add(ReviewBook(r.newId(), t, src.author, t, null, listOf(file)))
+        } else {
+            update(r, toId) { it.copy(files = it.files + file) }
+        }
+        r.books.removeAll { it.files.isEmpty() }
+    }
+}
+
+private fun size(bytes: Long): String = when {
+    bytes >= 1L shl 30 -> String.format(java.util.Locale.US, "%.1f GB", bytes / (1L shl 30).toDouble())
+    bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.0f MB", bytes / (1L shl 20).toDouble())
+    else -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024.0)
+}
+
+@Composable
+fun UploadReviewDialog(review: Review, onClose: () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Review before upload", style = MaterialTheme.typography.titleLarge)
+                        Text(review.torrentName, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
+                }
+                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(review.books, key = { it.id }) { book -> ReviewCard(review, book) }
+                }
+                val count = review.books.count { it.include && it.files.isNotEmpty() }
+                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { review.decision = UploadReview.SKIPPED; onClose() }, modifier = Modifier.weight(1f)) { Text("Not now") }
+                    Button(
+                        onClick = { review.decision = UploadReview.APPROVED; onClose() },
+                        enabled = count > 0,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (count == 1) "Upload 1 book" else "Upload $count books") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewCard(review: Review, book: ReviewBook) {
+    val ctx = LocalContext.current
+    var showFiles by remember { mutableStateOf(false) }
+    val cover by produceState<Bitmap?>(null, book.match?.cover) { value = book.match?.cover?.let { Covers.webBitmap(ctx, it) } }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(72.dp).clip(MaterialTheme.shapes.small).let { m -> m }) {
+                    cover?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(book.include, { c -> UploadReview.update(review, book.id) { it.copy(include = c) } })
+                        Text(if (book.include) "Upload" else "Skip this one", style = MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedTextField(
+                        value = book.title,
+                        onValueChange = { t -> UploadReview.update(review, book.id) { it.copy(title = t) } },
+                        label = { Text("Folder name") },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = book.include,
+                    )
+                }
+            }
+            val m = book.match
+            Text(
+                if (m != null) "Matched: ${m.title}" + (if (m.author.isNotEmpty()) " — ${m.author}" else "") +
+                    (if (m.narrator.isNotEmpty()) " · read by ${m.narrator}" else "") + (if (m.series.isNotEmpty()) " · ${m.series}" else "")
+                else "No confident catalog match" + (if (book.author.isNotEmpty()) " (author in files: ${book.author})" else ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            if (book.title != book.fromName) {
+                TextButton(onClick = { UploadReview.update(review, book.id) { it.copy(title = it.fromName) } }) {
+                    Text("Use the file name instead: ${book.fromName}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            val total = book.files.sumOf { it.length() }
+            TextButton(onClick = { showFiles = !showFiles }) {
+                Text("${book.files.size} file${if (book.files.size == 1) "" else "s"} · ${size(total)}  ${if (showFiles) "▴" else "▾"}")
+            }
+            if (showFiles) {
+                book.files.forEach { f ->
+                    var menu by remember { mutableStateOf(false) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(f.name, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Box {
+                            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Move file") }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                review.books.filter { it.id != book.id }.forEach { other ->
+                                    DropdownMenuItem(
+                                        text = { Text("Move to: ${other.title}".take(60)) },
+                                        onClick = { menu = false; UploadReview.move(review, f, book.id, other.id) },
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    text = { Text("Move to a new book") },
+                                    onClick = { menu = false; UploadReview.move(review, f, book.id, null) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(0.dp))
+        }
+    }
+}

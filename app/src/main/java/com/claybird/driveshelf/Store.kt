@@ -180,6 +180,11 @@ object Store {
         get() = sp.getBoolean("audio_fx", true)
         set(v) { sp.edit().putBoolean("audio_fx", v).apply() }
 
+    /** Show the planned books and folder names for a finished torrent before anything is uploaded. */
+    var reviewUploads: Boolean
+        get() = sp.getBoolean("review_uploads", true)
+        set(v) { sp.edit().putBoolean("review_uploads", v).apply() }
+
     /** Look up covers online for books without one. Sends only the book title to audiobookcovers.com. */
     var onlineCovers: Boolean
         get() = sp.getBoolean("online_covers", true)
