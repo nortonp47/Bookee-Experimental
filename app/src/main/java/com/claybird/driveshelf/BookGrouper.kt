@@ -44,7 +44,22 @@ object BookGrouper {
         return s.ifBlank { raw.trim() }
     }
 
-    private class Info(val base: String, val key: String, val numbered: Boolean, val lead: Boolean)
+    private val DIGITS = Regex("\\d+")
+
+    /**
+     * Name with every number replaced by "#" except the last one, which is the part index: "HP1-0042" and "HP1-7" both
+     * give "HP1-#", while "HP2-0042" gives "HP2-#". Files that match are one sequence, whatever the digit count,
+     * padding or separator, so nothing depends on guessing a numbering format.
+     */
+    private fun sequenceKey(title: String): String {
+        val runs = DIGITS.findAll(title).toList()
+        if (runs.isEmpty()) return title.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+        val last = runs.last()
+        val shaped = title.substring(0, last.range.first) + "#" + title.substring(last.range.last + 1)
+        return shaped.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() || it == '#' }
+    }
+
+    private class Info(val base: String, val key: String, val numbered: Boolean, val lead: Boolean, val gkey: String)
 
     /** The title with any part numbering removed, plus what kind of numbering it had. */
     private fun info(stem: String): Info {
@@ -61,7 +76,9 @@ object BookGrouper {
         if (d != s && d.isNotBlank()) { numbered = true; s = d }
         s = SPACES.replace(s, " ").trim(*EDGE)
         val key = s.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
-        return Info(s, key, numbered, lead)
+        // Names the rules above found no numbering in may still be a sequence ("HP1-1001", "Saga#12"): compare the shapes.
+        val gkey = if (numbered) key else sequenceKey(cleanTitle(stem))
+        return Info(s, key, numbered, lead, gkey)
     }
 
     private fun keyOf(title: String) = info(title).key.ifEmpty { title.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() } }
@@ -103,7 +120,7 @@ object BookGrouper {
 
         if (audio.isNotEmpty()) {
             val infos = audio.map { it to info(it.nameWithoutExtension) }
-            val keys = infos.map { it.second.key }.toSet()
+            val keys = infos.map { it.second.gkey }.toSet()
             val wholeBooks = audio.count { it.length() >= WHOLE_BOOK_BYTES } * 2 > audio.size
             val trackList = infos.count { it.second.lead } * 5 >= infos.size * 4
             val oneBook = audio.size == 1 || (!wholeBooks && (keys.size == 1 || trackList))
@@ -111,9 +128,10 @@ object BookGrouper {
                 books += PlannedBook(folderTitle, audio)
             } else {
                 // Group by title; a group of one, or of whole books, keeps each file's own name.
-                infos.groupBy { it.second.key }.values.forEach { group ->
+                infos.groupBy { it.second.gkey }.values.forEach { group ->
                     if (group.size >= 2 && !wholeBooks) {
-                        val base = group.first().second.base.ifBlank { folderTitle }
+                        val first = group.first().second
+                        val base = (if (first.numbered) first.base else DIGITS.replace(first.base, " ").let { SPACES.replace(it, " ").trim(*EDGE) }).ifBlank { folderTitle }
                         books += PlannedBook(base, group.map { it.first })
                     } else {
                         group.forEach { (f, _) -> books += PlannedBook(cleanTitle(f.nameWithoutExtension), listOf(f)) }
