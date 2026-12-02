@@ -1027,7 +1027,7 @@ private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, immediate
         val slop = 18.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            val cancelled = kotlinx.coroutines.withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                 while (true) {
                     val ev = awaitPointerEvent(PointerEventPass.Initial)
                     val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
