@@ -94,6 +94,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.delay
@@ -118,6 +121,26 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
 
     LaunchedEffect(book.id) { s.open() }
     DisposableEffect(book.id) { onDispose { s.close() } }
+
+    // Draw behind the camera cutout while reading; the text is pushed below it and the header sits either side of it.
+    DisposableEffect(Unit) {
+        val w = activity?.window
+        val oldMode = w?.attributes?.layoutInDisplayCutoutMode ?: 0
+        if (w != null) {
+            val a = w.attributes
+            a.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            w.attributes = a
+            WindowCompat.setDecorFitsSystemWindows(w, false)
+        }
+        onDispose {
+            if (w != null) {
+                val a = w.attributes
+                a.layoutInDisplayCutoutMode = oldMode
+                w.attributes = a
+                WindowCompat.setDecorFitsSystemWindows(w, true)
+            }
+        }
+    }
 
     // Immersive while reading, bars back when the controls are up.
     LaunchedEffect(s.chrome, s.status) {
@@ -163,9 +186,20 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
     val bg = Color(android.graphics.Color.parseColor(colors.bg))
     val fg = Color(android.graphics.Color.parseColor(colors.fg))
 
+    // The top band: as tall as the camera cutout (at least a slim strip), so the text never starts under it.
+    val density = LocalDensity.current
+    val config = LocalConfiguration.current
+    val cutout = remember(view, config.orientation, config.screenWidthDp, s.status, s.chrome) { ViewCompat.getRootWindowInsets(view)?.displayCutout }
+    val band = with(density) { maxOf((cutout?.safeInsetTop ?: 0).toDp(), 26.dp) }
+    val sidePad = with(density) { 16.dp + maxOf(cutout?.safeInsetLeft ?: 0, 0).toDp() } to with(density) { 16.dp + maxOf(cutout?.safeInsetRight ?: 0, 0).toDp() }
+    val camera = cutout?.boundingRects?.firstOrNull { it.top <= 0 && it.width() < with(density) { config.screenWidthDp.dp.roundToPx() } }
+    val half = config.screenWidthDp.dp / 2
+    val leftRoom = ((camera?.let { with(density) { it.left.toDp() } } ?: half) - sidePad.first - 10.dp).coerceAtLeast(40.dp)
+    val rightRoom = (config.screenWidthDp.dp - (camera?.let { with(density) { it.right.toDp() } } ?: half) - sidePad.second - 10.dp).coerceAtLeast(40.dp)
+
     Box(Modifier.fillMaxSize().background(bg)) {
         if (s.status != "error") {
-            AndroidView(factory = { s.createWebView(it) }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { s.createWebView(it) }, modifier = Modifier.fillMaxSize().padding(top = band))
         }
         when (s.status) {
             "loading" -> Column(Modifier.fillMaxSize().background(bg), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -181,14 +215,24 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
             }
         }
 
-        // Quiet progress line at the bottom while reading.
+        // Chapter on the left of the camera, progress on the right, while reading.
         if (s.status == "ready" && !s.chrome) {
-            val left = s.leftMs?.let { " • ${fmtLeft(it)} left" } ?: ""
-            Text(
-                "${(s.overall * 100).toInt()}%$left" + if (s.pageLabel.isNotEmpty()) " • ${s.pageLabel}" else "",
-                color = fg.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-            )
+            val left = s.leftMs?.let { " \u2022 ${fmtLeft(it)} left" } ?: ""
+            Row(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().height(band).padding(start = sidePad.first, end = sidePad.second),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    s.chapterTitle.ifBlank { s.title }, Modifier.width(leftRoom),
+                    color = fg.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${(s.overall * 100).toInt()}%$left" + if (s.pageLabel.isNotEmpty()) " \u2022 ${s.pageLabel}" else "",
+                    Modifier.width(rightRoom), color = fg.copy(alpha = 0.55f), fontSize = 11.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                )
+            }
         }
 
         AnimatedVisibility(s.chrome && s.status == "ready", Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
