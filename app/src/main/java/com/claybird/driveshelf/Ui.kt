@@ -1017,27 +1017,42 @@ private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, onEnd: (B
     val e by androidx.compose.runtime.rememberUpdatedState(onEnd)
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     pointerInput(key) {
-        // A held finger always drifts a little. Only a real move (about 18dp from where it was held) counts as a drag;
-        // anything less is a plain long press that opens the menu. The old 12-pixel limit was a couple of dp, so on a
-        // phone nearly every hold became a "drag" and the menu never opened.
+        // Watches touches on the Initial pass, before the tap handler on the cover or row (a child) sees them, so that
+        // handler can no longer swallow the hold. A hold that stays put for the long-press time opens the menu;
+        // only about 18dp of real movement after that counts as a drag (a held finger always drifts a little).
         val slop = 18.dp.toPx()
-        var dx = 0f
-        var dy = 0f
-        var dragging = false
-        detectDragGesturesAfterLongPress(
-            onDragStart = {
-                dx = 0f; dy = 0f; dragging = false
-                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-            },
-            onDrag = { change, amount ->
-                change.consume()
-                dx += amount.x; dy += amount.y
+        androidx.compose.foundation.gestures.awaitEachGesture {
+            val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val cancelled = kotlinx.coroutines.withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                    if (!ch.pressed) return@withTimeoutOrNull true
+                    if ((ch.position - down.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull true
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            }
+            if (cancelled != null) return@awaitEachGesture // a tap or a scroll: not ours
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            var dx = 0f
+            var dy = 0f
+            var dragging = false
+            while (true) {
+                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val ch = ev.changes.firstOrNull { it.id == down.id }
+                if (ch == null || !ch.pressed) {
+                    ch?.consume()
+                    e(dragging)
+                    break
+                }
+                val delta = ch.positionChange()
+                ch.consume()
+                dx += delta.x; dy += delta.y
                 if (!dragging && kotlin.math.hypot(dx, dy) >= slop) { dragging = true; d(Offset(dx, dy)) }
-                else if (dragging) d(Offset(amount.x, amount.y))
-            },
-            onDragEnd = { e(dragging) },
-            onDragCancel = { e(dragging) },
-        )
+                else if (dragging) d(Offset(delta.x, delta.y))
+            }
+        }
     }
 }
 
