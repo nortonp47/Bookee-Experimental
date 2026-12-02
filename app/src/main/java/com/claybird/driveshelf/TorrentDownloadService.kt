@@ -16,6 +16,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class TorrentDownloadService : Service() {
@@ -127,11 +128,15 @@ class TorrentDownloadService : Service() {
         }
     }
 
-    private fun collectCandidates(folder: File): List<File> = folder.walkTopDown().filter { file ->
-        DriveLibraryImporter.isSupportedBookFile(file) &&
-            !file.name.contains("sample", ignoreCase = true) &&
-            !file.parentFile?.name.orEmpty().contains("sample", ignoreCase = true)
-    }.toList()
+    /** Unpacks any zips first, so a series delivered as one zip is sorted like any other download. */
+    private suspend fun collectCandidates(folder: File): List<File> = withContext(Dispatchers.IO) {
+        Archives.extractAll(folder)
+        folder.walkTopDown().filter { file ->
+            DriveLibraryImporter.isSupportedBookFile(file) &&
+                !file.name.contains("sample", ignoreCase = true) &&
+                !file.parentFile?.name.orEmpty().contains("sample", ignoreCase = true)
+        }.toList()
+    }
 
     /** Sorts a finished torrent into books, looks each one up in the catalog, and parks the result for the person to confirm. */
     private suspend fun proposeReview(torrent: TorrentEngine.DownloadSnapshot, folder: File) {

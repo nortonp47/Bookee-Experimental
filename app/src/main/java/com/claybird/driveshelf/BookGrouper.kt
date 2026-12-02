@@ -81,6 +81,8 @@ object BookGrouper {
         return Info(s, key, numbered, lead, gkey)
     }
 
+    private fun plainKey(name: String) = cleanTitle(name).lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
     private fun keyOf(title: String) = info(title).key.ifEmpty { title.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() } }
 
     fun plan(
@@ -166,9 +168,12 @@ object BookGrouper {
     private fun finishFolder(dir: String, torrentName: String, other: List<File>, audio: List<File>, books: MutableList<PlannedBook>): List<PlannedBook> {
         if (other.isNotEmpty()) {
             val own = mutableListOf<PlannedBook>()
-            other.groupBy { info(it.nameWithoutExtension).key }.values.forEach { group ->
-                val key = keyOf(group.first().nameWithoutExtension)
-                val i = books.indexOfFirst { keyOf(it.title) == key }
+            // Every ebook is its own book ("Series 1", "Series 2" are different books, not parts); only the same title in
+            // several formats (epub + mobi + pdf) is grouped.
+            other.groupBy { plainKey(it.nameWithoutExtension) }.values.forEach { group ->
+                val stem = group.first().nameWithoutExtension
+                val pk = plainKey(stem)
+                val i = books.indexOfFirst { plainKey(it.title) == pk || (!info(stem).numbered && keyOf(it.title) == keyOf(stem)) }
                 when {
                     i >= 0 -> books[i] = books[i].copy(files = books[i].files + group)
                     books.size == 1 && audio.isNotEmpty() -> books[0] = books[0].copy(files = books[0].files + group)
