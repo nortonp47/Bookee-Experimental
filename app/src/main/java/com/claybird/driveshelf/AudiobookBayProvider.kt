@@ -72,6 +72,9 @@ class AudiobookBayProvider(
         }
     }
 
+    /** Text of the listing page fetched by the last [magnetFor] call (file and book lists often live here). */
+    @Volatile var lastDescription: String? = null
+
     suspend fun magnetFor(result: DiscoveryResult): String = withContext(Dispatchers.IO) {
         require(result.source == DiscoverySource.AUDIOBOOK_BAY) { "This result is not from AudiobookBay." }
         val path = result.id.removePrefix("abb:").trim('/')
@@ -81,6 +84,10 @@ class AudiobookBayProvider(
             ?: if ("/" in path) "${baseUrl.trimEnd('/')}/$path/" else "${baseUrl.trimEnd('/')}/abss/$path/"
         val html = getHtml(pageUrl)
         val document = Jsoup.parse(html, baseUrl)
+        lastDescription = document.selectFirst(".postContent, .desc")?.let { el ->
+            el.select("br").before("\\n"); el.select("p").before("\\n")
+            el.wholeText().replace("\\n", "\n").lines().joinToString("\n") { it.trim() }.take(6000)
+        }
 
         // 1. The page's own magnet link, if it exposes one.
         document.select("a[href^=magnet:]").firstOrNull()?.attr("href")?.takeIf { it.contains("xt=urn:btih:", true) }

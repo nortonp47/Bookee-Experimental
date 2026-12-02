@@ -409,8 +409,10 @@ private fun ResultCard(
                 when (item.source) {
                     DiscoverySource.AUDIOBOOK_BAY -> Button(onClick = {
                         scope.launch {
-                            runCatching { AudiobookBayProvider(normalizeAbbHost(prefs.getString("abb_hostname", null))).magnetFor(item) }
+                            val abb = AudiobookBayProvider(normalizeAbbHost(prefs.getString("abb_hostname", null)))
+                            runCatching { abb.magnetFor(item) }
                                 .onSuccess { magnet ->
+                                    TorrentHints.save(TorrentHints.infoHash(magnet), item, abb.lastDescription)
                                     startTorrentDownload(context, TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, magnet, "AudiobookBay torrent added to Bookee downloads.")
                                 }
                                 .onFailure { AppModel.setMessage("AudiobookBay: ${it.message ?: "Could not resolve torrent."}") }
@@ -426,8 +428,8 @@ private fun ResultCard(
                             runCatching { provider.resolveTorrent(item, File(context.cacheDir, "provider_downloads")) }
                                 .onSuccess { source ->
                                     when (source) {
-                                        is TorrentSource.Magnet -> startTorrentDownload(context, TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, source.uri, "Torznab magnet added to Bookee downloads.")
-                                        is TorrentSource.TorrentFile -> startTorrentDownload(context, TorrentDownloadService.ACTION_START_FILE, TorrentDownloadService.EXTRA_FILE, source.file.absolutePath, "Torznab torrent added to Bookee downloads.")
+                                        is TorrentSource.Magnet -> { TorrentHints.save(TorrentHints.infoHash(source.uri), item); startTorrentDownload(context, TorrentDownloadService.ACTION_START_MAGNET, TorrentDownloadService.EXTRA_MAGNET, source.uri, "Torznab magnet added to Bookee downloads.") }
+                                        is TorrentSource.TorrentFile -> { TorrentHints.save(null, item); startTorrentDownload(context, TorrentDownloadService.ACTION_START_FILE, TorrentDownloadService.EXTRA_FILE, source.file.absolutePath, "Torznab torrent added to Bookee downloads.") }
                                     }
                                 }
                                 .onFailure { AppModel.setMessage("Torznab: ${it.message ?: "Could not fetch the torrent."}") }

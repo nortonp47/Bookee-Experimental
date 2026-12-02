@@ -180,6 +180,11 @@ object Store {
         get() = sp.getBoolean("audio_fx", true)
         set(v) { sp.edit().putBoolean("audio_fx", v).apply() }
 
+    /** The person's Send-to-Kindle address (name_xxxx@kindle.com). Amazon only accepts mail from approved senders. */
+    var kindleEmail: String
+        get() = sp.getString("kindle_email", "") ?: ""
+        set(v) { sp.edit().putString("kindle_email", v.trim()).apply() }
+
     /** Show the planned books and folder names for a finished torrent before anything is uploaded. */
     var reviewUploads: Boolean
         get() = sp.getBoolean("review_uploads", true)

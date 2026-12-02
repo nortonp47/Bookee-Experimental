@@ -72,6 +72,8 @@ object AppModel {
         private set
 
     private lateinit var appCtx: Context
+
+    fun appContext(): Context = appCtx
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var sleepJob: Job? = null
     private var sleepAtEnd = false

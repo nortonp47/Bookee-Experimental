@@ -925,6 +925,7 @@ private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -
         pos.finished -> "Finished"
         else -> "${(pos.overall * 100).toInt()}% read"
     }
+    val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     if (confirmDelete) {
@@ -966,6 +967,11 @@ private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -
                         } else {
                             DropdownMenuItem(text = { Text("Mark as read") }, onClick = { menu = false; AppModel.markEbookRead(book, true) })
                         }
+                        DropdownMenuItem(text = { Text("Send to Kindle") }, onClick = {
+                            menu = false
+                            AppModel.setMessage("Preparing \"$title\"\u2026")
+                            AppModel.launchBackground { Kindle.send(ctx, book, title)?.let { AppModel.setMessage(it) } }
+                        })
                         DropdownMenuItem(text = { Text("Remove from library") }, onClick = { menu = false; AppModel.setHidden(listOf(book.id), true) })
                         DropdownMenuItem(text = { Text("Delete from Drive\u2026") }, onClick = { menu = false; confirmDelete = true })
                     }
@@ -1522,6 +1528,12 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                     }
                     Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
                 }
+                var kindle by remember { mutableStateOf(Store.kindleEmail) }
+                OutlinedTextField(
+                    value = kindle, onValueChange = { kindle = it; Store.kindleEmail = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("Send-to-Kindle email") },
+                    supportingText = { Text("Optional. Find it in Amazon under Content & Devices. Add the address you send from to Amazon's approved senders.") },
+                )
                 var review by remember { mutableStateOf(Store.reviewUploads) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
