@@ -65,7 +65,7 @@ class PlaybackService : MediaLibraryService() {
 
         // Surround files (e.g. 5.1 Opus) are mixed down to stereo before they reach the phone's audio hardware,
         // which avoids the glitchy multichannel path on phone speakers and earbuds.
-        val renderers = object : DefaultRenderersFactory(this) {
+        val renderers = object : io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
@@ -74,6 +74,9 @@ class PlaybackService : MediaLibraryService() {
                     .build()
         }
 
+        renderers.setExtensionRendererMode(
+            if (Store.ffmpegDecoder) DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER else DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+        )
         player = ExoPlayer.Builder(this, renderers)
             // Keep retrying a dropped connection for about a minute (the default gives up after a few seconds) while the
             // buffered audio keeps playing; playback only fails if the connection stays dead for the whole window.

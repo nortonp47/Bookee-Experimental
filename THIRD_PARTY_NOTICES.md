@@ -28,3 +28,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## NextLib (media3 FFmpeg extensions)
+
+Bookee+ bundles `io.github.anilbeesetti:nextlib-media3ext`, which packages FFmpeg decoders for AndroidX Media3.
+NextLib is licensed under the GNU General Public License v3.0 (https://github.com/anilbeesetti/nextlib).
+FFmpeg is licensed under the LGPL/GPL (https://ffmpeg.org/legal.html). Because this build includes it, distributing
+the app means distributing it under GPL-3.0 terms, including making the corresponding source available.

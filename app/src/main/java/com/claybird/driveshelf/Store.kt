@@ -124,6 +124,11 @@ object Store {
         get() = sp.getBoolean("signed_out", false)
         set(v) { sp.edit().putBoolean("signed_out", v).apply() }
 
+    /** Decode with the bundled FFmpeg library before the phone's own decoder. Applies next time the app starts. */
+    var ffmpegDecoder: Boolean
+        get() = sp.getBoolean("ffmpeg_decoder", true)
+        set(v) { sp.edit().putBoolean("ffmpeg_decoder", v).apply() }
+
     var sortMode: String
         get() = sp.getString("sort_mode", "recent") ?: "recent"
         set(v) { sp.edit().putString("sort_mode", v).apply() }
