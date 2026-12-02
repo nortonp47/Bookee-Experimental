@@ -84,27 +84,86 @@ object Covers {
             .replace(Regex("^\\s*\\d+\\s*[-.]\\s*"), "")
             .replace(Regex("\\s+"), " ").trim()
 
-    /** Returns null only on network/parse failure; an empty list means "searched, nothing found". */
-    private suspend fun search(book: Book): List<String>? = withContext(Dispatchers.IO) {
-        lookups.withPermit {
-            runCatching {
-                val q = cleanTitle(book.title)
-                if (q.isEmpty()) return@runCatching emptyList<String>()
-                val url = SEARCH.toHttpUrl().newBuilder().addQueryParameter("q", q).build()
-                DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
-                    if (!r.isSuccessful) return@runCatching null
-                    val arr = JSONObject(r.body?.string().orEmpty()).optJSONArray("results") ?: return@runCatching emptyList<String>()
-                    val out = mutableListOf<String>()
-                    for (i in 0 until minOf(arr.length(), 6)) {
-                        val o = arr.getJSONObject(i)
-                        val jpeg = o.optJSONObject("images")?.optJSONObject("jpeg")
-                        val u = jpeg?.optString("640")?.ifEmpty { null } ?: jpeg?.optString("320")?.ifEmpty { null } ?: o.optString("url").ifEmpty { null }
-                        if (u != null) out += u
-                    }
-                    out
+    // ---- automatic matching: only accept a cover whose title really matches ----
+
+    private val STOP = setOf("the", "a", "an", "of", "and", "book", "books", "audiobook", "unabridged", "abridged", "novel", "part", "vol", "volume", "in", "to")
+
+    private fun tokens(t: String): List<String> =
+        cleanTitle(t).lowercase().replace("\u2019", "").replace("'", "")
+            .split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() && it !in STOP }
+
+    private class Hit(val url: String, val title: String, val author: String)
+
+    /** 0..1: how well a catalog entry fits the book's title (the author counts when the title has it). Different numbers in a series never match. */
+    private fun score(query: List<String>, h: Hit): Float {
+        if (query.isEmpty()) return 0f
+        val t = tokens(h.title).toSet()
+        val all = t + tokens(h.author)
+        if (t.isEmpty()) return 0f
+        val q = query.toSet()
+        val qCov = q.count { it in all }.toFloat() / q.size
+        val cCov = t.count { it in q }.toFloat() / t.size
+        var sc = qCov * 0.6f + cCov * 0.4f
+        val qn = q.filter { it.all(Char::isDigit) && it.length < 4 }.toSet()
+        val cn = t.filter { it.all(Char::isDigit) && it.length < 4 }.toSet()
+        if (qn.isNotEmpty() && cn.isNotEmpty() && qn.intersect(cn).isEmpty()) sc *= 0.3f
+        return sc
+    }
+
+    private suspend fun appleHits(q: String): List<Hit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "https://itunes.apple.com/search".toHttpUrl().newBuilder()
+                .addQueryParameter("term", q).addQueryParameter("media", "audiobook")
+                .addQueryParameter("entity", "audiobook").addQueryParameter("limit", "15").build()
+            DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching emptyList<Hit>()
+                val arr = JSONObject(r.body?.string().orEmpty()).optJSONArray("results") ?: return@runCatching emptyList<Hit>()
+                (0 until arr.length()).mapNotNull { i ->
+                    val o = arr.getJSONObject(i)
+                    val art = o.optString("artworkUrl100").ifEmpty { null } ?: return@mapNotNull null
+                    Hit(art.replace("100x100bb", "800x800bb"), o.optString("collectionName"), o.optString("artistName"))
                 }
-            }.getOrNull()
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private suspend fun abcHits(q: String): List<Hit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = SEARCH.toHttpUrl().newBuilder().addQueryParameter("q", q).build()
+            DriveApi.client.newCall(Request.Builder().url(url).header("User-Agent", UA).build()).execute().use { r ->
+                if (!r.isSuccessful) return@runCatching emptyList<Hit>()
+                val arr = JSONObject(r.body?.string().orEmpty()).optJSONArray("results") ?: return@runCatching emptyList<Hit>()
+                (0 until minOf(arr.length(), 12)).mapNotNull { i ->
+                    val o = arr.getJSONObject(i)
+                    val jpeg = o.optJSONObject("images")?.optJSONObject("jpeg")
+                    val u = jpeg?.optString("640")?.ifEmpty { null } ?: jpeg?.optString("320")?.ifEmpty { null } ?: o.optString("url").ifEmpty { null }
+                    u?.let { Hit(it, o.optString("title"), o.optString("author")) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private const val MIN_SCORE = 0.7f
+
+    /**
+     * Searches Apple's catalog and audiobookcovers.com, scores every hit against the title, and keeps only real matches,
+     * best first. An empty list means "nothing matched well enough", which shows the plain placeholder instead of a wrong cover.
+     * Null only when every source failed (network), so the lookup is retried later.
+     */
+    private suspend fun search(book: Book): List<String>? = lookups.withPermit {
+        val q = cleanTitle(book.title)
+        val qt = tokens(book.title)
+        if (qt.isEmpty()) return@withPermit emptyList<String>()
+        val (apple, abc) = kotlinx.coroutines.coroutineScope {
+            val a = async { appleHits(q) }
+            val b = async { abcHits(q) }
+            a.await() to b.await()
         }
+        if (apple.isEmpty() && abc.isEmpty()) return@withPermit null
+        (apple + abc).map { it to score(qt, it) }
+            .filter { it.second >= MIN_SCORE }
+            .sortedByDescending { it.second }
+            .map { it.first.url }.distinct().take(6)
     }
 
     /** The cover image file for a book, fetching it if needed. Null if there is none. */

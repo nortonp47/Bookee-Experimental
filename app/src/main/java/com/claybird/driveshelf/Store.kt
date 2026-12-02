@@ -187,7 +187,7 @@ object Store {
 
     @Synchronized
     fun onlineCover(bookId: String): OnlineCover? {
-        val raw = sp.getString("online_covers_map", null) ?: return null
+        val raw = sp.getString("online_covers_map2", null) ?: return null
         return runCatching {
             val o = JSONObject(raw).optJSONObject(bookId) ?: return null
             val arr = o.getJSONArray("u")
@@ -197,11 +197,11 @@ object Store {
 
     @Synchronized
     fun setOnlineCover(bookId: String, oc: OnlineCover) {
-        val root = runCatching { JSONObject(sp.getString("online_covers_map", null) ?: "{}") }.getOrDefault(JSONObject())
+        val root = runCatching { JSONObject(sp.getString("online_covers_map2", null) ?: "{}") }.getOrDefault(JSONObject())
         val arr = JSONArray()
         oc.urls.forEach { arr.put(it) }
         root.put(bookId, JSONObject().put("u", arr).put("i", oc.index).put("t", oc.checkedAt))
-        sp.edit().putString("online_covers_map", root.toString()).apply()
+        sp.edit().putString("online_covers_map2", root.toString()).apply()
     }
 
     // ---- cover chosen by the user (beats every automatic source) ----
