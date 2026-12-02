@@ -83,13 +83,13 @@ class TorrentDownloadService : Service() {
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
                 // One torrent can hold many books: sort the files into one Drive folder per book first.
-                val plan = BookGrouper.plan(folder, candidates, title)
+                val plan = BookGrouper.plan(folder, candidates, title, Tags.readAll(candidates))
                 val keepLocal = TorrentEngine.keepLocalCopy(this)
                 var uploaded = 0
                 plan.forEachIndexed { i, book ->
                     TorrentEngine.setUploadNote(torrent.id, "Uploading ${i + 1} of ${plan.size}: ${book.title}")
                     // Name the folder after the catalog's title when it is a confident match (same toggle as online covers).
-                    val official = if (Store.onlineCovers) runCatching { Covers.identify(book.title)?.title }.getOrNull() else null
+                    val official = if (Store.onlineCovers) runCatching { Covers.identify(book.title, book.author)?.title }.getOrNull() else null
                     val folderName = (official ?: book.title).replace('/', '-').trim().ifBlank { book.title }
                     uploaded += DriveLibraryImporter.uploadBatchAndCleanup(rootId, folderName, book.files, null, deleteLocal = false).uploadedCount
                 }

@@ -4,7 +4,7 @@ import java.io.File
 import java.util.Locale
 
 /** One book to create in Drive: the folder name, and the local files that belong in it. */
-data class PlannedBook(val title: String, val files: List<File>)
+data class PlannedBook(val title: String, val files: List<File>, val author: String = "")
 
 /**
  * Works out which downloaded files belong together, so a torrent holding many books is filed as many books.
@@ -83,7 +83,7 @@ object BookGrouper {
 
     private fun keyOf(title: String) = info(title).key.ifEmpty { title.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() } }
 
-    fun plan(root: File, files: List<File>, torrentName: String): List<PlannedBook> {
+    fun plan(root: File, files: List<File>, torrentName: String, tags: Map<File, FileTags> = emptyMap()): List<PlannedBook> {
         if (files.isEmpty()) return emptyList()
 
         // The folder that owns each file; "CD 1"-style folders count as their parent.
@@ -98,57 +98,77 @@ object BookGrouper {
         files.sortedBy { it.path.lowercase(Locale.ROOT) }.forEach { byDir.getOrPut(unitDir(it)) { mutableListOf() }.add(it) }
 
         val planned = mutableListOf<PlannedBook>()
-        byDir.forEach { (dir, list) -> planned += planFolder(dir, list, torrentName) }
+        byDir.forEach { (dir, list) -> planned += planFolder(dir, list, torrentName, tags) }
 
         // Same title from two folders (or two passes) is one book.
         val merged = LinkedHashMap<String, PlannedBook>()
         planned.forEach { b ->
             val k = b.title.lowercase(Locale.ROOT)
             val old = merged[k]
-            merged[k] = if (old == null) b else PlannedBook(old.title, old.files + b.files)
+            merged[k] = if (old == null) b else PlannedBook(old.title, old.files + b.files, old.author.ifBlank { b.author })
         }
         val result = merged.values.toList()
         // One book in the whole torrent: keep the torrent's own name, as before.
-        return if (result.size == 1) listOf(PlannedBook(cleanTitle(torrentName), result[0].files)) else result
+        return if (result.size == 1) listOf(PlannedBook(cleanTitle(torrentName), result[0].files, result[0].author)) else result
     }
 
-    private fun planFolder(dir: String, files: List<File>, torrentName: String): List<PlannedBook> {
+    private val GENERIC_ALBUM = setOf("audiobook", "audiobooks", "unknown", "unknown album", "audio", "untitled", "album", "book", "track")
+
+    /** The author most files agree on. */
+    private fun authorOf(files: List<File>, tags: Map<File, FileTags>): String =
+        files.mapNotNull { tags[it]?.author?.takeIf { a -> a.isNotBlank() } }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+
+    private fun planFolder(dir: String, files: List<File>, torrentName: String, tags: Map<File, FileTags>): List<PlannedBook> {
         val folderTitle = if (dir.isEmpty()) cleanTitle(torrentName) else cleanTitle(dir.substringAfterLast('/'))
         val audio = files.filter { it.extension.lowercase(Locale.ROOT) in AUDIO }
         val other = files.filter { it.extension.lowercase(Locale.ROOT) !in AUDIO }
         val books = mutableListOf<PlannedBook>()
 
         if (audio.isNotEmpty()) {
+            // Embedded tags beat file names: when every file names an album and there are several, each album is a book.
+            val albums = audio.map { tags[it]?.album?.trim().orEmpty() }
+            val albumKeys = albums.map { a -> a.lowercase(Locale.ROOT).filter { c -> c.isLetterOrDigit() } }
+            if (albums.none { it.isEmpty() || it.lowercase(Locale.ROOT) in GENERIC_ALBUM } && albumKeys.toSet().size >= 2) {
+                audio.indices.groupBy { albumKeys[it] }.values.forEach { idx ->
+                    val group = idx.map { audio[it] }
+                    books += PlannedBook(cleanTitle(albums[idx.first()]), group, authorOf(group, tags))
+                }
+                return finishFolder(dir, torrentName, other, audio, books)
+            }
             val infos = audio.map { it to info(it.nameWithoutExtension) }
             val keys = infos.map { it.second.gkey }.toSet()
             val wholeBooks = audio.count { it.length() >= WHOLE_BOOK_BYTES } * 2 > audio.size
             val trackList = infos.count { it.second.lead } * 5 >= infos.size * 4
             val oneBook = audio.size == 1 || (!wholeBooks && (keys.size == 1 || trackList))
             if (oneBook) {
-                books += PlannedBook(folderTitle, audio)
+                books += PlannedBook(folderTitle, audio, authorOf(audio, tags))
             } else {
                 // Group by title; a group of one, or of whole books, keeps each file's own name.
                 infos.groupBy { it.second.gkey }.values.forEach { group ->
                     if (group.size >= 2 && !wholeBooks) {
                         val first = group.first().second
                         val base = (if (first.numbered) first.base else DIGITS.replace(first.base, " ").let { SPACES.replace(it, " ").trim(*EDGE) }).ifBlank { folderTitle }
-                        books += PlannedBook(base, group.map { it.first })
+                        books += PlannedBook(base, group.map { it.first }, authorOf(group.map { it.first }, tags))
                     } else {
-                        group.forEach { (f, _) -> books += PlannedBook(cleanTitle(f.nameWithoutExtension), listOf(f)) }
+                        group.forEach { (f, _) -> books += PlannedBook(cleanTitle(f.nameWithoutExtension), listOf(f), authorOf(listOf(f), tags)) }
                     }
                 }
             }
         }
 
-        // Ebooks: join the audiobook with the same title, or the only audiobook here, else stand on their own.
+        return finishFolder(dir, torrentName, other, audio, books)
+    }
+
+    /** Ebooks: join the audiobook with the same title, or the only audiobook here, else stand on their own. */
+    private fun finishFolder(dir: String, torrentName: String, other: List<File>, audio: List<File>, books: MutableList<PlannedBook>): List<PlannedBook> {
         if (other.isNotEmpty()) {
             val own = mutableListOf<PlannedBook>()
             other.groupBy { info(it.nameWithoutExtension).key }.values.forEach { group ->
                 val key = keyOf(group.first().nameWithoutExtension)
                 val i = books.indexOfFirst { keyOf(it.title) == key }
                 when {
-                    i >= 0 -> books[i] = PlannedBook(books[i].title, books[i].files + group)
-                    books.size == 1 && audio.isNotEmpty() -> books[0] = PlannedBook(books[0].title, books[0].files + group)
+                    i >= 0 -> books[i] = books[i].copy(files = books[i].files + group)
+                    books.size == 1 && audio.isNotEmpty() -> books[0] = books[0].copy(files = books[0].files + group)
                     else -> own += PlannedBook(
                         if (other.size == group.size && audio.isEmpty() && dir.isEmpty()) cleanTitle(torrentName)
                         else cleanTitle(group.first().nameWithoutExtension),
