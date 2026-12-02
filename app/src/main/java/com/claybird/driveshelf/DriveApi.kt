@@ -286,6 +286,26 @@ object DriveApi {
         }
     }
 
+    /** Renames a file or folder. */
+    fun rename(id: String, newName: String) {
+        val req = Request.Builder().url("$BASE/files/$id?fields=id&supportsAllDrives=true")
+            .header("X-Bookee-Write", "1")
+            .patch(JSONObject().put("name", newName).toString().toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("Drive would not rename it (HTTP ${r.code}). This account may only have view access.")
+        }
+    }
+
+    /** Moves a file between folders. Nothing is copied or deleted. */
+    fun move(id: String, toParent: String, fromParent: String) {
+        val url = "$BASE/files/$id".toHttpUrl().newBuilder().addQueryParameter("addParents", toParent)
+            .addQueryParameter("removeParents", fromParent).addQueryParameter("fields", "id").addQueryParameter("supportsAllDrives", "true").build()
+        val req = Request.Builder().url(url).header("X-Bookee-Write", "1").patch("{}".toRequestBody("application/json".toMediaType())).build()
+        client.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) error("Drive would not move it (HTTP ${r.code}). This account may only have view access.")
+        }
+    }
+
     /** Creates a book folder in Drive. */
     fun createFolder(parentId: String, name: String): DriveItem {
         val meta = JSONObject().put("name", name).put("mimeType", FOLDER).put("parents", JSONArray().put(parentId))

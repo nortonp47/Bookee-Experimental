@@ -185,6 +185,8 @@ fun App(onSignIn: () -> Unit) {
         "manage" -> ManageScreen(onBack = { screen = "library" })
         "discover" -> DiscoveryScreen(onBack = { screen = "library" })
         "downloads" -> TorrentScreen(onBack = { screen = "library" })
+        "tidy" -> TidyScreen(onBack = { screen = "library" })
+        "fixart" -> FixArtworkScreen(onBack = { screen = "library" })
         else -> LibraryScreen(
             onSignIn = onSignIn,
             onPickFolder = { screen = "picker" },
@@ -192,6 +194,8 @@ fun App(onSignIn: () -> Unit) {
             onManage = { screen = "manage" },
             onDiscover = { screen = "discover" },
             onDownloads = { screen = "downloads" },
+            onTidy = { screen = "tidy" },
+            onFixArt = { screen = "fixart" },
             tab = tab,
             onTab = { tab = it },
             onOpenBook = { reading = it; screen = "reader" },
@@ -229,7 +233,7 @@ private fun FinishedOfflineDialog(book: Book) {
 }
 
 @Composable
-private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit)? = null) {
+internal fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
     val bmp by produceState<Bitmap?>(null, book?.id, version) {
@@ -251,7 +255,7 @@ private fun Cover(book: Book?, title: String, size: Dp, onLongPress: (() -> Unit
 
 @Composable
 private fun LibraryScreen(
-    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit, onDiscover: () -> Unit, onDownloads: () -> Unit,
+    onSignIn: () -> Unit, onPickFolder: () -> Unit, onOpenPlayer: () -> Unit, onManage: () -> Unit, onDiscover: () -> Unit, onDownloads: () -> Unit, onTidy: () -> Unit, onFixArt: () -> Unit,
     tab: Int, onTab: (Int) -> Unit, onOpenBook: (Ebook) -> Unit,
 ) {
     val s by AppModel.state.collectAsState()
@@ -451,7 +455,7 @@ private fun LibraryScreen(
             confirmButton = { TextButton(onClick = { chooseArt = false }) { Text("Cancel") } },
         )
     }
-    if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true }, onSignIn = onSignIn, onPickFolder = onPickFolder, onManage = onManage)
+    if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true }, onSignIn = onSignIn, onPickFolder = onPickFolder, onManage = onManage, onTidy = onTidy, onFixArt = onFixArt)
     shelves.firstOrNull { it.id == openStackId }?.let { st ->
         val byId = visible.associateBy { it.id }
         StackSheet(
@@ -787,7 +791,7 @@ private class PendingArt(val cand: Covers.Candidate?, val bytes: ByteArray?)
 
 /** Pick artwork for one book: images in its Drive folder, Apple's audiobook catalog, audiobookcovers.com, or a photo from the phone. */
 @Composable
-private fun CoverPicker(book: Book, onDismiss: () -> Unit) {
+internal fun CoverPicker(book: Book, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(Covers.defaultQuery(book)) }
@@ -1409,7 +1413,7 @@ private fun BookRow(
 }
 
 @Composable
-private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSignIn: () -> Unit, onPickFolder: () -> Unit, onManage: () -> Unit) {
+private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSignIn: () -> Unit, onPickFolder: () -> Unit, onManage: () -> Unit, onTidy: () -> Unit, onFixArt: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
     val context = LocalContext.current
@@ -1520,6 +1524,8 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                             }
                             2 -> {
                 OutlinedButton(onClick = onChangeArt, modifier = Modifier.fillMaxWidth()) { Text("Change book artwork…") }
+                OutlinedButton(onClick = { onDismiss(); onFixArt() }, modifier = Modifier.fillMaxWidth()) { Text("Fix missing artwork\u2026") }
+                OutlinedButton(onClick = { onDismiss(); onTidy() }, modifier = Modifier.fillMaxWidth()) { Text("Tidy a Drive folder\u2026") }
                 var online by remember { mutableStateOf(Store.onlineCovers) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1970,7 +1976,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
 }
 
 @Composable
-private fun PickerScreen(onDone: () -> Unit) {
+internal fun PickerScreen(onDone: () -> Unit, onChoose: ((String, String) -> Unit)? = null) {
     // Stack of (id, name). Starts at the top with two entry points.
     var stack by remember { mutableStateOf(listOf("root" to "My Drive")) }
     var folders by remember { mutableStateOf<List<DriveItem>>(emptyList()) }
@@ -2006,9 +2012,9 @@ private fun PickerScreen(onDone: () -> Unit) {
             if (current.first != "sharedWithMe") {
                 Surface(tonalElevation = 3.dp) {
                     Button(
-                        onClick = { AppModel.chooseRoot(current.first, current.second); onDone() },
+                        onClick = { if (onChoose != null) onChoose(current.first, current.second) else { AppModel.chooseRoot(current.first, current.second); onDone() } },
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    ) { Text("Use “${current.second}” as my audiobook folder") }
+                    ) { Text(if (onChoose != null) "Tidy “${current.second}”" else "Use “${current.second}” as my audiobook folder") }
                 }
             }
         },
