@@ -1015,13 +1015,28 @@ private fun statusText(book: Book, prog: Progress?): String = when {
 private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, onEnd: (Boolean) -> Unit): Modifier = composed {
     val d by androidx.compose.runtime.rememberUpdatedState(onDrag)
     val e by androidx.compose.runtime.rememberUpdatedState(onEnd)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     pointerInput(key) {
-        var moved = 0f
+        // A held finger always drifts a little. Only a real move (about 18dp from where it was held) counts as a drag;
+        // anything less is a plain long press that opens the menu. The old 12-pixel limit was a couple of dp, so on a
+        // phone nearly every hold became a "drag" and the menu never opened.
+        val slop = 18.dp.toPx()
+        var dx = 0f
+        var dy = 0f
+        var dragging = false
         detectDragGesturesAfterLongPress(
-            onDragStart = { moved = 0f },
-            onDrag = { change, amount -> change.consume(); moved += amount.getDistance(); d(Offset(amount.x, amount.y)) },
-            onDragEnd = { e(moved >= 12f) },
-            onDragCancel = { e(true) },
+            onDragStart = {
+                dx = 0f; dy = 0f; dragging = false
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            },
+            onDrag = { change, amount ->
+                change.consume()
+                dx += amount.x; dy += amount.y
+                if (!dragging && kotlin.math.hypot(dx, dy) >= slop) { dragging = true; d(Offset(dx, dy)) }
+                else if (dragging) d(Offset(amount.x, amount.y))
+            },
+            onDragEnd = { e(dragging) },
+            onDragCancel = { e(dragging) },
         )
     }
 }
