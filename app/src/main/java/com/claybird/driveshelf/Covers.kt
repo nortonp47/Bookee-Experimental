@@ -173,10 +173,16 @@ object Covers {
         Meta(m.title, m.author, m.narrator, m.series, m.cover, score(qt, Hit(m.cover.orEmpty(), m.title, m.author)))
 
     /** The best catalog match for a raw title (a folder or torrent name), or null if nothing matches confidently. */
-    suspend fun identify(rawTitle: String): Meta? = lookups.withPermit {
+    suspend fun identify(rawTitle: String, author: String = ""): Meta? = lookups.withPermit {
         val qt = tokens(rawTitle)
         if (qt.isEmpty()) return@withPermit null
-        audible(cleanTitle(rawTitle)).map { scored(qt, it) }.filter { it.score >= 0.8f }.maxByOrNull { it.score }
+        val at = tokens(author).toSet()
+        audible((cleanTitle(rawTitle) + " " + author).trim()).map { m ->
+            val sc = scored(qt, m)
+            // A known author that matches nobody's name makes it a different book with the same title.
+            val authorOk = at.isEmpty() || tokens(m.author).any { it in at }
+            if (authorOk) sc else Meta(sc.title, sc.author, sc.narrator, sc.series, sc.cover, sc.score * 0.5f)
+        }.filter { it.score >= 0.8f }.maxByOrNull { it.score }
     }
 
     private const val MIN_SCORE = 0.7f
