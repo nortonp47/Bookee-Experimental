@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -46,6 +47,7 @@ import java.io.ByteArrayOutputStream
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
+    private var errorRetries = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -73,7 +75,9 @@ class PlaybackService : MediaLibraryService() {
         }
 
         player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            // Keep retrying a dropped connection for about a minute (the default gives up after a few seconds) while the
+            // buffered audio keeps playing; playback only fails if the connection stays dead for the whole window.
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(RETRY_COUNT)))
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(if (Store.systemAudioEffects) C.AUDIO_CONTENT_TYPE_MUSIC else C.AUDIO_CONTENT_TYPE_SPEECH)
@@ -87,9 +91,10 @@ class PlaybackService : MediaLibraryService() {
             .setSeekBackIncrementMs(Store.skipBackSec * 1000L)
             .setSeekForwardIncrementMs(Store.skipForwardSec * 1000L)
             .setLoadControl(
-                // Bigger buffer than default: audiobooks are one steady stream and phones lose signal.
+                // Big rolling buffer: top up whenever less than 4 minutes is queued, hold up to 20. Audiobooks are one steady,
+                // low-bitrate stream, so this is only a few MB, and it carries playback through signal drops.
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(120_000, 600_000, 4_000, 15_000)
+                    .setBufferDurationsMs(240_000, 1_200_000, 4_000, 15_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build(),
             )
@@ -97,11 +102,26 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) errorRetries = 0
                 save()
                 if (!isPlaying) syncSoon()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = save()
+
+            // A dropped stream (dead connection after a long pause, expired link) leaves the player idle, where
+            // play() silently does nothing. Re-prepare it a couple of times so Resume just works.
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (errorRetries >= 2) return
+                errorRetries++
+                scope.launch {
+                    delay(1_500L * errorRetries)
+                    if (player.playerError != null || player.playbackState == Player.STATE_IDLE) {
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) recordDuration()
@@ -234,7 +254,7 @@ class PlaybackService : MediaLibraryService() {
                 val saved = Store.progress()[book.id]
                 val resume = saved != null && !saved.finished
                 val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
-                val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+                val pos = if (resume) (saved!!.positionMs - REOPEN_REWIND_MS).coerceAtLeast(0L) else 0L
                 player.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
                 out.set(MediaItemsWithStartPosition(buildItems(book, art), idx, pos))
             }
@@ -274,10 +294,13 @@ class PlaybackService : MediaLibraryService() {
         val m = ChannelMixingAudioProcessor()
         m.putChannelMixingMatrix(ChannelMixingMatrix.create(1, 2))
         m.putChannelMixingMatrix(ChannelMixingMatrix.create(2, 2))
-        m.putChannelMixingMatrix(ChannelMixingMatrix(6, 2, floatArrayOf(0.6f, 0f, 0f, 0.6f, 0.5f, 0.5f, 0f, 0f, 0.4f, 0f, 0f, 0.4f)))
+        // Each output side sums to 1.0 at most (front 0.4 + center 0.4 + rear 0.2), so a loud mix can never exceed full scale.
+        // The old gains added up to 1.5, which clips and sounds distorted on 5.1 files where every channel carries the voice.
+        m.putChannelMixingMatrix(ChannelMixingMatrix(6, 2, floatArrayOf(0.4f, 0f, 0f, 0.4f, 0.4f, 0.4f, 0f, 0f, 0.2f, 0f, 0f, 0.2f)))
         for (n in intArrayOf(3, 4, 5, 7, 8)) {
             val c = FloatArray(n * 2)
-            for (i in 0 until n) c[i * 2 + (i % 2)] = 0.6f
+            val g = 1f / ((n + 1) / 2)
+            for (i in 0 until n) c[i * 2 + (i % 2)] = g
             m.putChannelMixingMatrix(ChannelMixingMatrix(n, 2, c))
         }
         return m
@@ -286,6 +309,12 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ROOT_ID = "bookee_root"
         const val BOOK_PREFIX = "book:"
+
+        /** How far to back up when a book is loaded fresh (app was closed): enough to recover the thread. */
+        const val REOPEN_REWIND_MS = 30_000L
+
+        /** Attempts (with waits growing to 5 s) before a failed stream request is reported as an error. */
+        const val RETRY_COUNT = 15
 
         /** The playable track list for a book. mediaId = bookId|index|fileId, which progress saving relies on. */
         fun buildItems(book: Book, art: Uri?): List<MediaItem> = book.files.mapIndexed { i, f ->

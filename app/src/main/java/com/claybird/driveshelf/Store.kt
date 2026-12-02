@@ -119,6 +119,11 @@ object Store {
         get() = sp.getBoolean("lib_grid", false)
         set(v) { sp.edit().putBoolean("lib_grid", v).apply() }
 
+    /** True after "Sign out": the app stays disconnected until you connect again (no silent re-sign-in). */
+    var signedOut: Boolean
+        get() = sp.getBoolean("signed_out", false)
+        set(v) { sp.edit().putBoolean("signed_out", v).apply() }
+
     var sortMode: String
         get() = sp.getString("sort_mode", "recent") ?: "recent"
         set(v) { sp.edit().putString("sort_mode", v).apply() }

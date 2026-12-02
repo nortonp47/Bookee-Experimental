@@ -161,6 +161,7 @@ object AppModel {
     // ---- sign-in ----
 
     fun trySilentSignIn() {
+        if (Store.signedOut) return
         Identity.getAuthorizationClient(appCtx).authorize(Auth.request())
             .addOnSuccessListener { r ->
                 if (!r.hasResolution()) {
@@ -170,7 +171,15 @@ object AppModel {
             }
     }
 
+    fun signOut() {
+        Store.signedOut = true
+        Auth.invalidate()
+        controller?.run { stop(); clearMediaItems() }
+        state.value = state.value.copy(signedIn = false, message = null)
+    }
+
     fun onSignedIn() {
+        Store.signedOut = false
         state.value = state.value.copy(signedIn = true, message = null)
         scope.launch {
             Sync.run()
@@ -303,14 +312,28 @@ object AppModel {
             val saved = Store.progress()[book.id]
             val resume = saved != null && !saved.finished
             val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
-            // Back up a few seconds on resume so you hear the sentence you were in the middle of.
-            val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+            // The book isn't in the player (app was closed or another book was playing): back up so you hear what you missed.
+            val pos = if (resume) (saved!!.positionMs - PlaybackService.REOPEN_REWIND_MS).coerceAtLeast(0L) else 0L
             val items = PlaybackService.buildItems(book, art)
             c.setMediaItems(items, idx, pos)
             c.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
             c.prepare()
             if (autoPlay) c.play()
         }
+    }
+
+    /** Play/pause that also revives a player left idle by an error, or emptied when the service was closed. */
+    fun togglePlay() {
+        val c = controller ?: return
+        if (c.isPlaying) { c.pause(); return }
+        if (c.mediaItemCount == 0) {
+            val id = player.value.bookId.ifEmpty { Store.progress().values.filter { !it.finished && !it.unplayed }.maxByOrNull { it.updatedAt }?.bookId.orEmpty() }
+            state.value.books.firstOrNull { it.id == id }?.let { play(it) }
+            return
+        }
+        if (c.playerError != null || c.playbackState == Player.STATE_IDLE) c.prepare()
+        if (c.playbackState == Player.STATE_ENDED) c.seekToDefaultPosition()
+        c.play()
     }
 
     fun setSpeed(s: Float) {
@@ -528,8 +551,32 @@ object AppModel {
         scope.launch(Dispatchers.IO) { runCatching { EbookSync.run() } }
     }
 
+    /** Drive refuses trashing until the write permission is granted; ask first, then run [block]. */
+    private fun withWriteAccess(block: () -> Unit) {
+        val ask = requestWriteAccess
+        if (ask == null) { block(); return }
+        ask { granted -> if (granted) block() else setMessage("Drive permission was not granted, so nothing was deleted.") }
+    }
+
+    /** Trashes the audiobook's folder (or file) in Drive and drops it from the shelf. */
+    fun deleteBookFromDrive(book: Book) = withWriteAccess {
+        if (isLoaded(book)) controller?.run { stop(); clearMediaItems() }
+        scope.launch(Dispatchers.IO) {
+            runCatching { DriveApi.trash(book.id) }
+                .onSuccess {
+                    withContext(Dispatchers.Main) {
+                        val left = state.value.books.filter { it.id != book.id }
+                        Store.saveLibrary(left)
+                        state.value = state.value.copy(books = left)
+                        setMessage("Moved to the Drive trash.")
+                    }
+                }
+                .onFailure { e -> withContext(Dispatchers.Main) { setMessage(e.message ?: "Could not delete.") } }
+        }
+    }
+
     /** Trashes the ebook file in Drive and drops it from the list. */
-    fun deleteEbookFromDrive(book: Ebook) {
+    fun deleteEbookFromDrive(book: Ebook) = withWriteAccess {
         scope.launch(Dispatchers.IO) {
             runCatching { DriveApi.trash(book.id) }
                 .onSuccess {
