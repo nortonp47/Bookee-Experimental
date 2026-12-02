@@ -46,6 +46,7 @@ import java.io.ByteArrayOutputStream
 class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
+    private var errorRetries = 0
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -97,11 +98,26 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) errorRetries = 0
                 save()
                 if (!isPlaying) syncSoon()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = save()
+
+            // A dropped stream (dead connection after a long pause, expired link) leaves the player idle, where
+            // play() silently does nothing. Re-prepare it a couple of times so Resume just works.
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (errorRetries >= 2) return
+                errorRetries++
+                scope.launch {
+                    delay(1_500L * errorRetries)
+                    if (player.playerError != null || player.playbackState == Player.STATE_IDLE) {
+                        player.prepare()
+                        player.play()
+                    }
+                }
+            }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) recordDuration()
@@ -234,7 +250,7 @@ class PlaybackService : MediaLibraryService() {
                 val saved = Store.progress()[book.id]
                 val resume = saved != null && !saved.finished
                 val idx = if (resume) saved!!.fileIndex.coerceIn(0, book.files.lastIndex) else 0
-                val pos = if (resume) (saved!!.positionMs - 3_000).coerceAtLeast(0L) else 0L
+                val pos = if (resume) (saved!!.positionMs - REOPEN_REWIND_MS).coerceAtLeast(0L) else 0L
                 player.setPlaybackSpeed(Store.bookSpeed(book.id) ?: Store.speed)
                 out.set(MediaItemsWithStartPosition(buildItems(book, art), idx, pos))
             }
@@ -286,6 +302,9 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val ROOT_ID = "bookee_root"
         const val BOOK_PREFIX = "book:"
+
+        /** How far to back up when a book is loaded fresh (app was closed): enough to recover the thread. */
+        const val REOPEN_REWIND_MS = 30_000L
 
         /** The playable track list for a book. mediaId = bookId|index|fileId, which progress saving relies on. */
         fun buildItems(book: Book, art: Uri?): List<MediaItem> = book.files.mapIndexed { i, f ->

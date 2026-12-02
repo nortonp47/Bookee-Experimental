@@ -46,6 +46,13 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.VerticalAlignTop
+import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FastForward
@@ -397,6 +404,16 @@ private fun LibraryScreen(
         Store.bookOrder = order
     }
 
+    /** Puts one shelf entry first or last (this switches the sort to "My order"). */
+    fun moveEntry(id: String, toTop: Boolean) {
+        if (sortMode != "custom") { order = entries.map { it.id }; Store.bookOrder = order; setSort("custom") }
+        val ids = entries.map { it.id }.toMutableList()
+        if (!ids.remove(id)) return
+        if (toTop) ids.add(0, id) else ids.add(id)
+        order = ids + order.filter { it !in ids }
+        Store.bookOrder = order
+    }
+
     fun ungroup(id: String) {
         saveShelves(shelves.filter { it.id != id })
         if (openStackId == id) openStackId = null
@@ -412,6 +429,8 @@ private fun LibraryScreen(
     }
 
     var pickFor by remember { mutableStateOf<Book?>(null) }
+    var actionBook by remember { mutableStateOf<Book?>(null) }
+    var actionStack by remember { mutableStateOf<String?>(null) }
     var chooseArt by remember { mutableStateOf(false) }
     pickFor?.let { b -> CoverPicker(b) { pickFor = null } }
     if (chooseArt) {
@@ -432,7 +451,7 @@ private fun LibraryScreen(
             confirmButton = { TextButton(onClick = { chooseArt = false }) { Text("Cancel") } },
         )
     }
-    if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true })
+    if (settings) SettingsDialog(onDismiss = { settings = false }, onChangeArt = { settings = false; chooseArt = true }, onSignIn = onSignIn, onPickFolder = onPickFolder, onManage = onManage)
     shelves.firstOrNull { it.id == openStackId }?.let { st ->
         val byId = visible.associateBy { it.id }
         StackSheet(
@@ -440,11 +459,51 @@ private fun LibraryScreen(
             onDismiss = { openStackId = null },
             onPlay = { b -> openStackId = null; AppModel.play(b); onOpenPlayer() },
             onChange = { n -> saveShelves(shelves.map { if (it.id == n.id) n else it }) },
-            onRemove = { b ->
-                val left = st.bookIds.filter { it != b.id }
-                if (left.size < 2) ungroup(st.id) else saveShelves(shelves.map { if (it.id == st.id) it.copy(bookIds = left) else it })
-            },
+            onMenu = { b -> actionBook = b; actionStack = st.id },
             onRename = { renameId = st.id },
+        )
+    }
+    val offlineNow by Offline.done.collectAsState()
+    actionBook?.let { b ->
+        val st = shelves.firstOrNull { it.id == actionStack }
+        val idx = st?.bookIds?.indexOf(b.id) ?: -1
+        fun swapIn(delta: Int) {
+            if (st == null) return
+            val ids = st.bookIds.toMutableList(); val j = idx + delta
+            if (idx < 0 || j !in ids.indices) return
+            val t = ids[idx]; ids[idx] = ids[j]; ids[j] = t
+            saveShelves(shelves.map { if (it.id == st.id) st.copy(bookIds = ids) else it })
+        }
+        BookActionsSheet(
+            book = b, prog = s.progress[b.id], offline = b.id in offlineNow, stack = st,
+            otherStacks = shelves.filter { it.id != st?.id },
+            onDismiss = { actionBook = null },
+            onArt = { actionBook = null; pickFor = b },
+            onToggleRead = { if (s.progress[b.id]?.finished == true) AppModel.markUnplayed(b) else AppModel.markFinished(b) },
+            onToggleOffline = { AppModel.togglePin(b) },
+            onMoveTop = { moveEntry(b.id, true) },
+            onMoveEnd = { moveEntry(b.id, false) },
+            onEarlier = if (st != null && idx > 0) ({ swapIn(-1) }) else null,
+            onLater = if (st != null && idx in 0 until (st.bookIds.size - 1)) ({ swapIn(1) }) else null,
+            onAddToStack = { target ->
+                saveShelves(
+                    shelves.map {
+                        when (it.id) {
+                            target.id -> it.copy(bookIds = it.bookIds + b.id)
+                            st?.id -> it.copy(bookIds = it.bookIds - b.id)
+                            else -> it
+                        }
+                    }.filter { it.id != st?.id || it.bookIds.size >= 2 },
+                )
+            },
+            onRemoveFromStack = {
+                if (st != null) {
+                    val left = st.bookIds.filter { it != b.id }
+                    if (left.size < 2) ungroup(st.id) else saveShelves(shelves.map { if (it.id == st.id) it.copy(bookIds = left) else it })
+                }
+            },
+            onHide = { AppModel.setHidden(listOf(b.id), true) },
+            onDelete = { AppModel.deleteBookFromDrive(b) },
         )
     }
     renameId?.let { rid ->
@@ -559,6 +618,7 @@ private fun LibraryScreen(
                                 onFlip = { flippedId = if (flippedId == e.id) null else e.id },
                                 onPlay = { AppModel.play(bk); onOpenPlayer() },
                                 onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                                onMenu = { actionBook = bk; actionStack = null },
                             )
                         } else {
                             StackTile(
@@ -580,6 +640,7 @@ private fun LibraryScreen(
                                 BookRow(
                                     bk, s.progress[bk.id], isDrag, off, hint,
                                     onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
+                                    onMenu = { actionBook = bk; actionStack = null },
                                 ) { AppModel.play(bk); onOpenPlayer() }
                             } else {
                                 StackRow(
@@ -626,10 +687,7 @@ private fun LibraryScreen(
                         Icon(Icons.Filled.FastRewind, "Back ${Store.skipBackSec} seconds")
                     }
                     FilledIconButton(
-                        onClick = {
-                            val c = AppModel.controller ?: return@FilledIconButton
-                            if (c.isPlaying) c.pause() else c.play()
-                        },
+                        onClick = { AppModel.togglePlay() },
                         modifier = Modifier.size(48.dp),
                         shape = CircleShape,
                     ) {
@@ -879,7 +937,7 @@ private fun EbookRow(book: Ebook, pos: EbookPos?, pinned: Boolean, onClick: () -
         )
     }
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.combinedClickable(onClick = onClick, onLongClick = { menu = true }),
         leadingContent = { EbookCover(book, 56.dp) },
         headlineContent = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -1068,7 +1126,7 @@ private fun StackRow(
 @Composable
 private fun StackSheet(
     stack: Shelf, books: List<Book>, progress: Map<String, Progress>, grid: Boolean,
-    onDismiss: () -> Unit, onPlay: (Book) -> Unit, onChange: (Shelf) -> Unit, onRemove: (Book) -> Unit, onRename: () -> Unit,
+    onDismiss: () -> Unit, onPlay: (Book) -> Unit, onChange: (Shelf) -> Unit, onMenu: (Book) -> Unit, onRename: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(bottom = 24.dp)) {
@@ -1084,7 +1142,7 @@ private fun StackSheet(
                 onChange(stack.copy(bookIds = ids))
             }
             if (grid) {
-                // Same flip-card tiles as the shelf. Hold a tile for move / remove.
+                // Same flip-card tiles as the shelf. Hold a tile for the same options as on the shelf.
                 var flipped by remember { mutableStateOf<String?>(null) }
                 LazyVerticalGrid(
                     GridCells.Adaptive(112.dp),
@@ -1098,17 +1156,12 @@ private fun StackSheet(
                             onFlip = { flipped = if (flipped == b.id) null else b.id },
                             onPlay = { onPlay(b) },
                             onDrag = {}, onDragEnd = {},
-                            extra = { dismiss ->
-                                DropdownMenuItem(text = { Text("Move earlier") }, enabled = i > 0, onClick = { dismiss(); swapAt(i, -1) })
-                                DropdownMenuItem(text = { Text("Move later") }, enabled = i in 0 until stack.bookIds.lastIndex, onClick = { dismiss(); swapAt(i, 1) })
-                                DropdownMenuItem(text = { Text("Remove from stack") }, onClick = { dismiss(); onRemove(b) })
-                            },
+                            onMenu = { onMenu(b) },
                         )
                     }
                 }
             } else LazyColumn {
                 items(books, key = { it.id }) { b ->
-                    var menu by remember { mutableStateOf(false) }
                     val i = stack.bookIds.indexOf(b.id)
                     fun swap(delta: Int) {
                         val ids = stack.bookIds.toMutableList()
@@ -1118,7 +1171,7 @@ private fun StackSheet(
                         onChange(stack.copy(bookIds = ids))
                     }
                     ListItem(
-                        modifier = Modifier.clickable { onPlay(b) },
+                        modifier = Modifier.combinedClickable(onClick = { onPlay(b) }, onLongClick = { onMenu(b) }),
                         leadingContent = { Cover(b, b.title, 48.dp) },
                         headlineContent = { Text(b.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(statusText(b, progress[b.id])) },
@@ -1126,14 +1179,7 @@ private fun StackSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(onClick = { swap(-1) }, enabled = i > 0) { Icon(Icons.Filled.ArrowUpward, "Move up") }
                                 IconButton(onClick = { swap(1) }, enabled = i in 0 until stack.bookIds.lastIndex) { Icon(Icons.Filled.ArrowDownward, "Move down") }
-                                Box {
-                                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                        DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(b) })
-                                        DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(b) })
-                                        DropdownMenuItem(text = { Text("Remove from stack") }, onClick = { menu = false; onRemove(b) })
-                                    }
-                                }
+                                IconButton(onClick = { onMenu(b) }) { Icon(Icons.Filled.MoreVert, "More") }
                             }
                         },
                     )
@@ -1143,12 +1189,88 @@ private fun StackSheet(
     }
 }
 
+/** Everything you can do to a book, from a long press in tile view, list view, or inside a stack. */
+@Composable
+private fun BookActionsSheet(
+    book: Book, prog: Progress?, offline: Boolean, stack: Shelf?, otherStacks: List<Shelf>,
+    onDismiss: () -> Unit, onArt: () -> Unit, onToggleRead: () -> Unit, onToggleOffline: () -> Unit,
+    onMoveTop: () -> Unit, onMoveEnd: () -> Unit, onEarlier: (() -> Unit)?, onLater: (() -> Unit)?,
+    onAddToStack: (Shelf) -> Unit, onRemoveFromStack: () -> Unit, onHide: () -> Unit, onDelete: () -> Unit,
+) {
+    var confirmDelete by remember { mutableStateOf(false) }
+    var pickStack by remember { mutableStateOf(false) }
+    val finished = prog?.finished == true
+    fun act(f: () -> Unit) { onDismiss(); f() }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete from Drive?") },
+            text = { Text("\"${book.title}\" moves to the Drive trash for everyone using this folder. You can restore it from Drive's trash for 30 days.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; act(onDelete) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+    if (pickStack) {
+        AlertDialog(
+            onDismissRequest = { pickStack = false },
+            title = { Text("Add to which stack?") },
+            text = {
+                Column {
+                    if (otherStacks.isEmpty()) Text("No stacks yet. Hold a book and drag it onto another book to make one.")
+                    otherStacks.forEach { st ->
+                        ListItem(
+                            modifier = Modifier.clickable { pickStack = false; act { onAddToStack(st) } },
+                            leadingContent = { Icon(Icons.Filled.Layers, null) },
+                            headlineContent = { Text(st.name) },
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { pickStack = false }) { Text("Cancel") } },
+        )
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(bottom = 24.dp).verticalScroll(rememberScrollState())) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(book, book.title, 48.dp)
+                Spacer(Modifier.width(12.dp))
+                Text(book.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            HorizontalDivider(Modifier.padding(top = 8.dp))
+            @Composable fun item(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+                ListItem(
+                    modifier = Modifier.clickable(enabled = enabled, onClick = onClick),
+                    leadingContent = { Icon(icon, null) },
+                    headlineContent = { Text(label) },
+                    colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                )
+            }
+            item(Icons.Filled.Image, "Change artwork\u2026") { onArt() }
+            item(if (finished) Icons.Filled.RestartAlt else Icons.Filled.CheckCircle, if (finished) "Mark as unplayed" else "Mark as finished") { act(onToggleRead) }
+            item(if (offline) Icons.Filled.DownloadDone else Icons.Filled.Download, if (offline) "Remove offline copy" else "Save offline") { act(onToggleOffline) }
+            HorizontalDivider()
+            if (stack != null) {
+                if (onEarlier != null) item(Icons.Filled.ArrowUpward, "Move earlier in stack") { act(onEarlier) }
+                if (onLater != null) item(Icons.Filled.ArrowDownward, "Move later in stack") { act(onLater) }
+                item(Icons.Filled.RemoveCircleOutline, "Remove from stack (${stack.name})") { act(onRemoveFromStack) }
+            } else {
+                item(Icons.Filled.VerticalAlignTop, "Move to top of shelf") { act(onMoveTop) }
+                item(Icons.Filled.VerticalAlignBottom, "Move to end of shelf") { act(onMoveEnd) }
+            }
+            item(Icons.Filled.Layers, if (stack != null) "Move to another stack\u2026" else "Add to a stack\u2026") { pickStack = true }
+            HorizontalDivider()
+            item(Icons.Filled.VisibilityOff, "Remove from library") { act(onHide) }
+            item(Icons.Filled.Delete, "Delete from Drive\u2026") { confirmDelete = true }
+        }
+    }
+}
+
 /** A book on the shelf. Tap to flip it; hold and drag to reorder, or drop it on another book to stack them. */
 @Composable
 private fun BookTile(
     book: Book, prog: Progress?, flipped: Boolean, dragging: Boolean, dragOffset: Offset, hint: Int,
     onFlip: () -> Unit, onPlay: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit,
-    extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
+    onMenu: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
@@ -1166,12 +1288,11 @@ private fun BookTile(
         stats?.remainingMs != null -> "${(stats.fraction * 100).toInt()}% • ${fmtLeft(stats.remainingMs)} left"
         else -> "In progress"
     }
-    var menu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(8.dp)
     val accent = MaterialTheme.colorScheme.primary
     Box(
         Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, true, accent)
-            .longPressDrag(book.id, onDrag) { moved -> if (!moved) menu = true; onDragEnd(moved) },
+            .longPressDrag(book.id, onDrag) { moved -> if (!moved) onMenu(); onDragEnd(moved) },
     ) {
         Column(
             Modifier.graphicsLayer {
@@ -1224,18 +1345,6 @@ private fun BookTile(
                     }
                 }
             }
-            // Hold a tile without dragging: quick actions.
-            Box {
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
-                    DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
-                    DropdownMenuItem(
-                        text = { Text(if (book.id in offline) "Remove offline copy" else "Save offline") },
-                        onClick = { menu = false; AppModel.togglePin(book) },
-                    )
-                    extra?.invoke { menu = false }
-                }
-            }
         }
     }
 }
@@ -1243,7 +1352,7 @@ private fun BookTile(
 @Composable
 private fun BookRow(
     book: Book, prog: Progress?, dragging: Boolean, dragOffset: Offset, hint: Int,
-    onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit, onClick: () -> Unit,
+    onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit, onMenu: () -> Unit, onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val downloads by Offline.progress.collectAsState()
@@ -1260,7 +1369,7 @@ private fun BookRow(
         book.files.size == 1 -> fmt(prog.positionMs)
         else -> "Part ${prog.fileIndex + 1} of ${book.files.size} • ${fmt(prog.positionMs)}"
     }
-    Box(Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, false, accent).longPressDrag(book.id, onDrag) { moved -> onDragEnd(moved) }) {
+    Box(Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, false, accent).longPressDrag(book.id, onDrag) { moved -> if (!moved) onMenu(); onDragEnd(moved) }) {
     ListItem(
         modifier = Modifier.graphicsLayer {
             if (dragging) { translationX = dragOffset.x; translationY = dragOffset.y; alpha = 0.92f }
@@ -1278,15 +1387,8 @@ private fun BookRow(
         },
         trailingContent = {
             val dl = downloads[book.id]
-            var menu by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Mark as finished") }, onClick = { menu = false; AppModel.markFinished(book) })
-                        DropdownMenuItem(text = { Text("Mark as unplayed") }, onClick = { menu = false; AppModel.markUnplayed(book) })
-                    }
-                }
+                IconButton(onClick = onMenu) { Icon(Icons.Filled.MoreVert, "More") }
                 IconButton(onClick = { AppModel.togglePin(book) }) {
                     when {
                         dl != null -> CircularProgressIndicator(progress = { dl }, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -1301,7 +1403,7 @@ private fun BookRow(
 }
 
 @Composable
-private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
+private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSignIn: () -> Unit, onPickFolder: () -> Unit, onManage: () -> Unit) {
     var back by remember { mutableIntStateOf(Store.skipBackSec) }
     var fwd by remember { mutableIntStateOf(Store.skipForwardSec) }
     val context = LocalContext.current
@@ -1329,36 +1431,65 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
     var torznabKey by remember { mutableStateOf(torznab.apiKey) }
     var torznabError by remember { mutableStateOf<String?>(null) }
     var providerEnabled by remember { mutableStateOf(mapOf("z_library" to discoveryPrefs.getBoolean("z_library", true), "audiobook_bay" to discoveryPrefs.getBoolean("audiobook_bay", true), "open_library" to discoveryPrefs.getBoolean("open_library", true), "gutenberg" to discoveryPrefs.getBoolean("gutenberg", true), "librivox" to discoveryPrefs.getBoolean("librivox", true), "internet_archive" to discoveryPrefs.getBoolean("internet_archive", true), "torznab" to discoveryPrefs.getBoolean("torznab", true))) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = {
-                val normalized = ZLibraryClient.normalizeDomain(zLibraryHost.ifBlank { ZLibraryClient.DEFAULT_DOMAIN })
-                val torznabUrl = TorznabSettings.normalizeEndpoint(torznabEndpoint)
-                if (normalized == null) {
-                    zLibraryDomainError = "Enter a valid domain, such as https://z-library.sk."
-                } else if (torznabEndpoint.isNotBlank() && torznabUrl == null) {
-                    torznabError = "Enter a valid indexer URL, such as http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab/."
-                } else {
-                    zLibraryHost = normalized
-                    discoveryPrefs.edit().putString("z_library_domain", normalized).apply()
-                    torznab.endpoint = torznabUrl.orEmpty()
-                    torznab.apiKey = torznabKey.trim()
-                    onDismiss()
-                }
-            }) { Text("Done") }
-        },
-        title = { Text("Settings") },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Appearance", style = MaterialTheme.typography.titleSmall)
-                val appMode by AppTheme.mode.collectAsState()
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (k, l) ->
-                        FilterChip(selected = appMode == k, onClick = { AppTheme.set(k) }, label = { Text(l) })
+    var tab by remember { mutableIntStateOf(0) }
+    val appState by AppModel.state.collectAsState()
+    fun finish() {
+        val normalized = ZLibraryClient.normalizeDomain(zLibraryHost.ifBlank { ZLibraryClient.DEFAULT_DOMAIN })
+        val torznabUrl = TorznabSettings.normalizeEndpoint(torznabEndpoint)
+        if (normalized == null) {
+            tab = 1
+            zLibraryDomainError = "Enter a valid domain, such as https://z-library.sk."
+        } else if (torznabEndpoint.isNotBlank() && torznabUrl == null) {
+            tab = 1
+            torznabError = "Enter a valid indexer URL, such as http://192.168.1.20:9117/api/v2.0/indexers/all/results/torznab/."
+        } else {
+            zLibraryHost = normalized
+            discoveryPrefs.edit().putString("z_library_domain", normalized).apply()
+            torznab.endpoint = torznabUrl.orEmpty()
+            torznab.apiKey = torznabKey.trim()
+            onDismiss()
+        }
+    }
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { finish() },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text("Settings") },
+                        navigationIcon = { IconButton(onClick = { finish() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                    )
+                },
+            ) { pad ->
+                Column(Modifier.padding(pad).fillMaxSize()) {
+                    val tabs = listOf("Account", "Connections", "Artwork & library", "Playback", "Appearance")
+                    androidx.compose.material3.ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+                        tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1) }) }
                     }
-                }
-                Text("Reader page colors, including the paper-style Book theme, are in the reader's settings.", style = MaterialTheme.typography.bodySmall)
+                    Column(
+                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        when (tab) {
+                            0 -> {
+                                Text("Google Drive", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    if (appState.signedIn) "Connected" + (appState.rootName?.let { " \u2022 Library folder: $it" } ?: " \u2022 No library folder chosen yet")
+                                    else "Not connected",
+                                )
+                                if (appState.signedIn) {
+                                    OutlinedButton(onClick = { onDismiss(); onPickFolder() }, modifier = Modifier.fillMaxWidth()) { Text("Choose Drive folder") }
+                                    OutlinedButton(onClick = { onDismiss(); AppModel.refreshLibrary() }, enabled = !appState.busy, modifier = Modifier.fillMaxWidth()) { Text("Rescan library") }
+                                    OutlinedButton(onClick = { onDismiss(); onManage() }, modifier = Modifier.fillMaxWidth()) { Text("Choose which books show") }
+                                    Button(onClick = { AppModel.signOut() }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
+                                    Text("Signing out disconnects this device from Drive. Your listening positions stay in your Drive and come back when you sign in again.", style = MaterialTheme.typography.bodySmall)
+                                } else {
+                                    Button(onClick = { onDismiss(); onSignIn() }, modifier = Modifier.fillMaxWidth()) { Text("Connect Google Drive") }
+                                }
+                            }
+                            1 -> {
                 Text("Search providers", style = MaterialTheme.typography.titleSmall)
                 listOf("z_library" to "Z-Library", "audiobook_bay" to "AudiobookBay", "open_library" to "Open Library", "gutenberg" to "Project Gutenberg", "librivox" to "LibriVox", "internet_archive" to "Internet Archive", "torznab" to "Torznab indexer").forEach { (key, label) ->
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -1367,7 +1498,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                 }
                 Text("Choose which catalogs appear in unified search.", style = MaterialTheme.typography.bodySmall)
-                Text("Connected accounts", style = MaterialTheme.typography.titleSmall)
+                Text("Accounts", style = MaterialTheme.typography.titleSmall)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text("Z-Library"); Text(if (zLibrary.isLoggedIn) "Connected" else "Not connected", style = MaterialTheme.typography.bodySmall) }
                     TextButton(onClick = { showZLogin = true }) { Text(if (zLibrary.isLoggedIn) "Account" else "Sign in") }
@@ -1380,6 +1511,34 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                 OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay website") })
                 OutlinedTextField(value = torznabEndpoint, onValueChange = { torznabEndpoint = it; torznabError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab indexer URL") }, supportingText = { Text(torznabError ?: "Your own Jackett or Prowlarr Torznab feed. Leave blank to turn it off.") }, isError = torznabError != null)
                 OutlinedTextField(value = torznabKey, onValueChange = { torznabKey = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Torznab API key") }, visualTransformation = PasswordVisualTransformation())
+                            }
+                            2 -> {
+                OutlinedButton(onClick = onChangeArt, modifier = Modifier.fillMaxWidth()) { Text("Change book artwork…") }
+                var online by remember { mutableStateOf(Store.onlineCovers) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Find missing covers online")
+                        Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
+                }
+                var bg by remember { mutableStateOf(EbookStore.indexInBackground) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Read ebook titles and covers")
+                        Text("Downloads each ebook once, on Wi-Fi only, to pull out its cover", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = bg, onCheckedChange = { bg = it; EbookStore.indexInBackground = it })
+                }
+                var fin by remember { mutableStateOf(Store.finishedOffline) }
+                Text("When a book finishes, its offline copy:")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("ask" to "Ask me", "always" to "Remove", "never" to "Keep").forEach { (k, label) ->
+                        FilterChip(selected = fin == k, onClick = { fin = k; Store.finishedOffline = k }, label = { Text(label) })
+                    }
+                }
+                            }
+                            3 -> {
                 Text("Back")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(10, 15, 30).forEach { v ->
@@ -1393,15 +1552,6 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                 }
                 Text("Headset and notification buttons pick this up next time the app starts.", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onClick = onChangeArt, modifier = Modifier.fillMaxWidth()) { Text("Change book artwork…") }
-                var online by remember { mutableStateOf(Store.onlineCovers) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Find missing covers online")
-                        Text("Sends only the book title to audiobookcovers.com", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Switch(checked = online, onCheckedChange = { online = it; Store.onlineCovers = it; Covers.bump() })
-                }
                 var mix by remember { mutableStateOf(Store.downmixStereo) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1409,13 +1559,6 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                         Text("For 5.1 files (like surround Opus) on phone speakers or earbuds. Turn off for a surround system. Applies next time the app starts.", style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = mix, onCheckedChange = { mix = it; Store.downmixStereo = it })
-                }
-                var fin by remember { mutableStateOf(Store.finishedOffline) }
-                Text("When a book finishes, its offline copy:")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("ask" to "Ask me", "always" to "Remove", "never" to "Keep").forEach { (k, label) ->
-                        FilterChip(selected = fin == k, onClick = { fin = k; Store.finishedOffline = k }, label = { Text(label) })
-                    }
                 }
                 var fx by remember { mutableStateOf(Store.systemAudioEffects) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1425,17 +1568,23 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit) {
                     }
                     Switch(checked = fx, onCheckedChange = { fx = it; Store.systemAudioEffects = it })
                 }
-                var bg by remember { mutableStateOf(EbookStore.indexInBackground) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Read ebook titles and covers")
-                        Text("Downloads each ebook once, on Wi-Fi only, to pull out its cover", style = MaterialTheme.typography.bodySmall)
+                            }
+                            else -> {
+                Text("Appearance", style = MaterialTheme.typography.titleSmall)
+                val appMode by AppTheme.mode.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("system" to "System", "light" to "Light", "dark" to "Dark").forEach { (k, l) ->
+                        FilterChip(selected = appMode == k, onClick = { AppTheme.set(k) }, label = { Text(l) })
                     }
-                    Switch(checked = bg, onCheckedChange = { bg = it; EbookStore.indexInBackground = it })
+                }
+                Text("Reader page colors, including the paper-style Book theme, are in the reader's settings.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
             }
-        },
-    )
+        }
+    }
     if (showZLogin) {
         val signedIn = zLibrary.isLoggedIn
         AlertDialog(onDismissRequest = { if (!zBusy) showZLogin = false }, title = { Text(if (signedIn) "Z-Library account" else "Connect Z-Library") },
@@ -1744,7 +1893,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
                 IconButton(onClick = { AppModel.previous() }, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.SkipPrevious, "Previous chapter or file", Modifier.size(34.dp)) }
                 SkipButton(back = true, seconds = Store.skipBackSec) { AppModel.skipBack() }
                 FilledIconButton(
-                    onClick = { if (c?.isPlaying == true) c.pause() else c?.play() },
+                    onClick = { AppModel.togglePlay() },
                     modifier = Modifier.size(96.dp),
                     shape = CircleShape,
                 ) {
