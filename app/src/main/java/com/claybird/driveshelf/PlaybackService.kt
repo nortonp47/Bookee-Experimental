@@ -65,7 +65,7 @@ class PlaybackService : MediaLibraryService() {
 
         // Surround files (e.g. 5.1 Opus) are mixed down to stereo before they reach the phone's audio hardware,
         // which avoids the glitchy multichannel path on phone speakers and earbuds.
-        val renderers = object : io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this) {
+        val renderers = object : io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory(this@PlaybackService) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink? =
                 DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
