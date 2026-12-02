@@ -87,6 +87,8 @@ fun TorrentScreen(onBack: () -> Unit) {
     var fileList by remember { mutableStateOf<List<TorrentEngine.FileEntry>>(emptyList()) }
     var chosen by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var removeFor by remember { mutableStateOf<TorrentEngine.DownloadSnapshot?>(null) }
+    var reviewing by remember { mutableStateOf<String?>(null) }
+    reviewing?.let { id -> UploadReview.pending[id]?.let { UploadReviewDialog(it) { reviewing = null } } }
 
     fun sendService(action: String, extraName: String? = null, extraValue: String? = null) {
         val intent = Intent(context, TorrentDownloadService::class.java).setAction(action)
@@ -290,7 +292,12 @@ fun TorrentScreen(onBack: () -> Unit) {
                             }
                             download.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary) }
                             LinearProgressIndicator(progress = { download.progress }, modifier = Modifier.fillMaxWidth())
-                            if (download.isComplete) {
+                            val review = UploadReview.pending[download.id]
+                            if (download.isComplete && review != null && review.decision != UploadReview.APPROVED) {
+                                Button(onClick = { review.decision = UploadReview.PENDING; reviewing = download.id }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Review ${review.books.size} book${if (review.books.size == 1) "" else "s"} and upload")
+                                }
+                            } else if (download.isComplete) {
                                 Button(onClick = { sendService(TorrentDownloadService.ACTION_UPLOAD_NOW) }, modifier = Modifier.fillMaxWidth()) {
                                     Text("Upload to Drive now")
                                 }

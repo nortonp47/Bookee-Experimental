@@ -66,30 +66,38 @@ class TorrentDownloadService : Service() {
             }
             if (!importing.add(torrent.id)) return@forEach
             try {
+                // With review on, the first pass only proposes how the books will be filed; the upload waits for the person.
+                var approved: List<PlannedBook>? = null
+                if (Store.reviewUploads) {
+                    val review = UploadReview.pending[torrent.id]
+                    if (review == null) {
+                        proposeReview(torrent, folder)
+                        return@forEach
+                    }
+                    if (review.decision != UploadReview.APPROVED) return@forEach
+                    approved = review.approvedPlan()
+                    if (approved.isEmpty()) { UploadReview.pending.remove(torrent.id); return@forEach }
+                }
                 TorrentEngine.pauseTorrent(torrent.id)
                 TorrentEngine.setUploadNote(torrent.id, "Uploading to Google Drive…")
                 getSystemService(NotificationManager::class.java).notify(
                     NOTIFICATION_ID, notification("Uploading ${torrent.name} to Google Drive…")
                 )
                 delay(1_500)
-                val candidates = folder.walkTopDown().filter { file ->
-                    DriveLibraryImporter.isSupportedBookFile(file) &&
-                        !file.name.contains("sample", ignoreCase = true) &&
-                        !file.parentFile?.name.orEmpty().contains("sample", ignoreCase = true)
-                }.toList()
+                val candidates = collectCandidates(folder)
                 if (candidates.isEmpty()) throw IllegalStateException("No supported audiobook or ebook files were found.")
                 val rootId = Store.rootId?.takeIf { it.isNotBlank() }
                     ?: throw IllegalStateException("Choose your Google Drive library folder before automatic uploads.")
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
                 // One torrent can hold many books: sort the files into one Drive folder per book first.
-                val plan = BookGrouper.plan(folder, candidates, title, Tags.readAll(candidates))
+                val plan = approved ?: BookGrouper.plan(folder, candidates, title, Tags.readAll(candidates))
                 val keepLocal = TorrentEngine.keepLocalCopy(this)
                 var uploaded = 0
                 plan.forEachIndexed { i, book ->
                     TorrentEngine.setUploadNote(torrent.id, "Uploading ${i + 1} of ${plan.size}: ${book.title}")
                     // Name the folder after the catalog's title when it is a confident match (same toggle as online covers).
-                    val official = if (Store.onlineCovers) runCatching { Covers.identify(book.title, book.author)?.title }.getOrNull() else null
+                    val official = if (approved == null && Store.onlineCovers) runCatching { Covers.identify(book.title, book.author)?.title }.getOrNull() else null
                     val folderName = (official ?: book.title).replace('/', '-').trim().ifBlank { book.title }
                     uploaded += DriveLibraryImporter.uploadBatchAndCleanup(rootId, folderName, book.files, null, deleteLocal = false).uploadedCount
                 }
@@ -99,6 +107,7 @@ class TorrentDownloadService : Service() {
                     if (stuck > 0) throw IllegalStateException("Drive copies are verified, but $stuck local file(s) could not be deleted. Torrent data was retained.")
                     if (folder.exists() && !folder.deleteRecursively()) throw IllegalStateException("Drive copies are verified, but temporary torrent metadata could not be fully removed.")
                 }
+                UploadReview.pending.remove(torrent.id)
                 TorrentEngine.removeTorrent(torrent.id)
                 val books = if (plan.size == 1) "1 book" else "${plan.size} books"
                 TorrentEngine.setUploadNote(torrent.id, "Uploaded to Drive: $uploaded file(s) in $books (${plan.joinToString(", ") { it.title }.take(120)})")
@@ -116,6 +125,30 @@ class TorrentDownloadService : Service() {
                 importing.remove(torrent.id)
             }
         }
+    }
+
+    private fun collectCandidates(folder: File): List<File> = folder.walkTopDown().filter { file ->
+        DriveLibraryImporter.isSupportedBookFile(file) &&
+            !file.name.contains("sample", ignoreCase = true) &&
+            !file.parentFile?.name.orEmpty().contains("sample", ignoreCase = true)
+    }.toList()
+
+    /** Sorts a finished torrent into books, looks each one up in the catalog, and parks the result for the person to confirm. */
+    private suspend fun proposeReview(torrent: TorrentEngine.DownloadSnapshot, folder: File) {
+        TorrentEngine.setUploadNote(torrent.id, "Sorting files into books…")
+        val candidates = collectCandidates(folder)
+        if (candidates.isEmpty()) throw IllegalStateException("No supported audiobook or ebook files were found.")
+        val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
+            ?: throw IllegalStateException("Torrent title is not available yet.")
+        val plan = BookGrouper.plan(folder, candidates, title, Tags.readAll(candidates))
+        val books = plan.mapIndexed { i, b ->
+            val meta = if (Store.onlineCovers) runCatching { Covers.identify(b.title, b.author) }.getOrNull() else null
+            ReviewBook(i, (meta?.title ?: b.title).replace('/', '-').trim().ifBlank { b.title }, b.author.ifBlank { meta?.author.orEmpty() }, b.title, meta, b.files)
+        }
+        UploadReview.pending[torrent.id] = Review(torrent.id, torrent.name, books)
+        val n = books.size
+        TorrentEngine.setUploadNote(torrent.id, "Ready for your review: $n book${if (n == 1) "" else "s"}. Open Downloads to confirm.")
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification("${torrent.name} is ready to review before upload."))
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
