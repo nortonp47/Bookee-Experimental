@@ -82,11 +82,25 @@ class TorrentDownloadService : Service() {
                     ?: throw IllegalStateException("Choose your Google Drive library folder before automatic uploads.")
                 val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
                     ?: throw IllegalStateException("Torrent title is not available yet.")
-                val result = DriveLibraryImporter.uploadBatchAndCleanup(rootId, title, candidates, folder, deleteLocal = !TorrentEngine.keepLocalCopy(this))
+                // One torrent can hold many books: sort the files into one Drive folder per book first.
+                val plan = BookGrouper.plan(folder, candidates, title)
+                val keepLocal = TorrentEngine.keepLocalCopy(this)
+                var uploaded = 0
+                plan.forEachIndexed { i, book ->
+                    TorrentEngine.setUploadNote(torrent.id, "Uploading ${i + 1} of ${plan.size}: ${book.title}")
+                    uploaded += DriveLibraryImporter.uploadBatchAndCleanup(rootId, book.title, book.files, null, deleteLocal = false).uploadedCount
+                }
+                // Local data is only removed once every book's files are verified in Drive.
+                if (!keepLocal) {
+                    val stuck = candidates.count { it.exists() && !it.delete() }
+                    if (stuck > 0) throw IllegalStateException("Drive copies are verified, but $stuck local file(s) could not be deleted. Torrent data was retained.")
+                    if (folder.exists() && !folder.deleteRecursively()) throw IllegalStateException("Drive copies are verified, but temporary torrent metadata could not be fully removed.")
+                }
                 TorrentEngine.removeTorrent(torrent.id)
-                TorrentEngine.setUploadNote(torrent.id, "Uploaded to Drive (${result.uploadedCount} file(s))")
+                val books = if (plan.size == 1) "1 book" else "${plan.size} books"
+                TorrentEngine.setUploadNote(torrent.id, "Uploaded to Drive: $uploaded file(s) in $books (${plan.joinToString(", ") { it.title }.take(120)})")
                 getSystemService(NotificationManager::class.java).notify(
-                    NOTIFICATION_ID, notification(if (TorrentEngine.keepLocalCopy(this)) "${result.uploadedCount} file(s) uploaded to Drive. Local copy kept." else "${result.uploadedCount} file(s) uploaded. Local torrent data removed.")
+                    NOTIFICATION_ID, notification(if (keepLocal) "$uploaded file(s) uploaded to Drive as $books. Local copy kept." else "$uploaded file(s) uploaded to Drive as $books. Local torrent data removed.")
                 )
                 retryAfter.remove(torrent.id)
             } catch (e: Exception) {

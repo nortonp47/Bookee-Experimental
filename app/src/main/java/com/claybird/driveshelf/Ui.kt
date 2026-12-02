@@ -1560,6 +1560,14 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                     }
                     Switch(checked = mix, onCheckedChange = { mix = it; Store.downmixStereo = it })
                 }
+                var ff by remember { mutableStateOf(Store.ffmpegDecoder) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Use FFmpeg decoder")
+                        Text("Decodes audio in software instead of the phone's decoder. Fixes stutter or distortion on some files (like 5.1 Opus). Applies next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = ff, onCheckedChange = { ff = it; Store.ffmpegDecoder = it })
+                }
                 var fx by remember { mutableStateOf(Store.systemAudioEffects) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
