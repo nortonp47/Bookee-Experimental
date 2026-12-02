@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.filled.VerticalAlignBottom
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -310,6 +311,17 @@ private fun LibraryScreen(
 
     var dragCenter by remember { mutableStateOf(Offset.Zero) }
 
+    // Move mode: "Move..." in a book's menu, then tap where it should go. (Holding no longer drags; a hold always opens the menu.)
+    var movingId by remember { mutableStateOf<String?>(null) }
+    var placeFor by remember { mutableStateOf<Entry?>(null) }
+    BackHandler(enabled = movingId != null) { movingId = null }
+    /** While moving, a tap on a shelf item picks the destination instead of its normal action. */
+    fun tapTarget(e: Entry): Boolean {
+        if (movingId == null) return false
+        if (e.id == movingId) movingId = null else placeFor = e
+        return true
+    }
+
     /** Works out what the dragged item is over, from where the finger is (not from where the item's slot is). */
     fun updateHover(e: Entry) {
         val cx = dragCenter.x
@@ -512,7 +524,29 @@ private fun LibraryScreen(
             },
             onHide = { AppModel.setHidden(listOf(b.id), true) },
             onDelete = { AppModel.deleteBookFromDrive(b) },
+            onMove = if (st == null) ({ movingId = b.id }) else null,
         )
+    }
+    placeFor?.let { t ->
+        val mv = entries.firstOrNull { it.id == movingId }
+        if (mv == null) { placeFor = null } else {
+            fun place(zone: Int) { hoverKey = t.id; hoverZone = zone; endDrag(mv, true); movingId = null; placeFor = null }
+            AlertDialog(
+                onDismissRequest = { placeFor = null },
+                title = { Text("Move \u201c${mv.title}\u201d", maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                text = {
+                    Column {
+                        TextButton(onClick = { place(2) }) { Text("Before \u201c${t.title}\u201d", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        TextButton(onClick = { place(3) }) { Text("After \u201c${t.title}\u201d", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        if (mv.book != null) {
+                            TextButton(onClick = { place(1) }) { Text(if (t.stack != null) "Add to the stack \u201c${t.title}\u201d" else "Stack together with \u201c${t.title}\u201d", maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = { placeFor = null }) { Text("Cancel") } },
+            )
+        }
     }
     renameId?.let { rid ->
         val st = shelves.firstOrNull { it.id == rid }
@@ -623,14 +657,14 @@ private fun LibraryScreen(
                         if (bk != null) {
                             BookTile(
                                 bk, s.progress[bk.id], flipped = flippedId == e.id, dragging = isDrag, dragOffset = off, hint = hint,
-                                onFlip = { flippedId = if (flippedId == e.id) null else e.id },
+                                onFlip = { if (!tapTarget(e)) flippedId = if (flippedId == e.id) null else e.id },
                                 onPlay = { AppModel.play(bk); onOpenPlayer() },
                                 onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
                                 onMenu = { actionBook = bk; actionStack = null },
                             )
                         } else {
                             StackTile(
-                                e, isDrag, off, hint, onOpen = { openStackId = e.id },
+                                e, isDrag, off, hint, onOpen = { if (!tapTarget(e)) openStackId = e.id },
                                 onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
                                 onRename = { renameId = e.id }, onUngroup = { ungroup(e.id) },
                             )
@@ -649,10 +683,10 @@ private fun LibraryScreen(
                                     bk, s.progress[bk.id], isDrag, off, hint,
                                     onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
                                     onMenu = { actionBook = bk; actionStack = null },
-                                ) { AppModel.play(bk); onOpenPlayer() }
+                                ) { if (!tapTarget(e)) { AppModel.play(bk); onOpenPlayer() } }
                             } else {
                                 StackRow(
-                                    e, isDrag, off, hint, onOpen = { openStackId = e.id },
+                                    e, isDrag, off, hint, onOpen = { if (!tapTarget(e)) openStackId = e.id },
                                     onDrag = { d -> dragBy(e, d) }, onDragEnd = { m -> endDrag(e, m) },
                                     onRename = { renameId = e.id }, onUngroup = { ungroup(e.id) },
                                 )
@@ -672,6 +706,18 @@ private fun LibraryScreen(
                         EbookRow(book, s.ebookPos[book.id], book.id in s.ebookPins) { onOpenBook(book) }
                         HorizontalDivider()
                     }
+                }
+            }
+        }
+        if (movingId != null) {
+            val mv = entries.firstOrNull { it.id == movingId }
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = RoundedCornerShape(24.dp), tonalElevation = 8.dp, shadowElevation = 8.dp,
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Tap where \u201c${mv?.title ?: "this book"}\u201d should go", Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { movingId = null }) { Text("Cancel") }
                 }
             }
         }
@@ -1016,7 +1062,7 @@ private fun statusText(book: Book, prog: Progress?): String = when {
 }
 
 /** Hold, then drag. [onEnd] gets true if the finger actually moved (a drag), false for a plain long press. */
-private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, immediate: Boolean = false, onEnd: (Boolean) -> Unit): Modifier = composed {
+private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, immediate: Boolean = true, onEnd: (Boolean) -> Unit): Modifier = composed {
     val d by androidx.compose.runtime.rememberUpdatedState(onDrag)
     val e by androidx.compose.runtime.rememberUpdatedState(onEnd)
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -1251,6 +1297,7 @@ private fun BookActionsSheet(
     onDismiss: () -> Unit, onArt: () -> Unit, onToggleRead: () -> Unit, onToggleOffline: () -> Unit,
     onMoveTop: () -> Unit, onMoveEnd: () -> Unit, onEarlier: (() -> Unit)?, onLater: (() -> Unit)?,
     onAddToStack: (Shelf) -> Unit, onRemoveFromStack: () -> Unit, onHide: () -> Unit, onDelete: () -> Unit,
+    onMove: (() -> Unit)? = null,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     var pickStack by remember { mutableStateOf(false) }
@@ -1309,6 +1356,7 @@ private fun BookActionsSheet(
                 if (onLater != null) item(Icons.Filled.ArrowDownward, "Move later in stack") { act(onLater) }
                 item(Icons.Filled.RemoveCircleOutline, "Remove from stack (${stack.name})") { act(onRemoveFromStack) }
             } else {
+                if (onMove != null) item(Icons.Filled.OpenWith, "Move\u2026 (then tap where it goes)") { act(onMove) }
                 item(Icons.Filled.VerticalAlignTop, "Move to top of shelf") { act(onMoveTop) }
                 item(Icons.Filled.VerticalAlignBottom, "Move to end of shelf") { act(onMoveEnd) }
             }
