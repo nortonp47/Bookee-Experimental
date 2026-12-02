@@ -185,6 +185,9 @@ object Covers {
         }.filter { it.score >= 0.8f }.maxByOrNull { it.score }
     }
 
+    /** 0..1 similarity between two titles (noise words and punctuation ignored; different series numbers never match). */
+    fun similarity(a: String, b: String): Float = score(tokens(a), Hit("", b, ""))
+
     private const val MIN_SCORE = 0.7f
 
     /**

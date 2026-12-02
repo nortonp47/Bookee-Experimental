@@ -62,6 +62,7 @@ data class ReviewBook(
     val match: Covers.Meta?,
     val files: List<File>,
     val include: Boolean = true,
+    val note: String = "",
 )
 
 /** A finished torrent waiting for the person to confirm how it will be filed. */
@@ -172,6 +173,9 @@ private fun ReviewCard(review: Review, book: ReviewBook) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
+            if (book.note.isNotEmpty()) {
+                Text(book.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+            }
             if (book.title != book.fromName) {
                 TextButton(onClick = { UploadReview.update(review, book.id) { it.copy(title = it.fromName) } }) {
                     Text("Use the file name instead: ${book.fromName}", maxLines = 1, overflow = TextOverflow.Ellipsis)

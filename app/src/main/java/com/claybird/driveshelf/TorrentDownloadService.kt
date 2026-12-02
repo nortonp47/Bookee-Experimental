@@ -141,9 +141,20 @@ class TorrentDownloadService : Service() {
         val title = torrent.name.takeIf { it.isNotBlank() && it != "Fetching torrent metadata…" }
             ?: throw IllegalStateException("Torrent title is not available yet.")
         val plan = BookGrouper.plan(folder, candidates, title, Tags.readAll(candidates))
+        // What the search listing said (title, author, page description) helps when the files themselves say little.
+        val hint = TorrentHints.find(torrent.id, torrent.name)
+        val described = hint?.let { DescriptionParser.titles(it.description) }.orEmpty()
+        val single = plan.size == 1
         val books = plan.mapIndexed { i, b ->
-            val meta = if (Store.onlineCovers) runCatching { Covers.identify(b.title, b.author) }.getOrNull() else null
-            ReviewBook(i, (meta?.title ?: b.title).replace('/', '-').trim().ifBlank { b.title }, b.author.ifBlank { meta?.author.orEmpty() }, b.title, meta, b.files)
+            val author = b.author.ifBlank { if (single) hint?.author.orEmpty() else "" }
+            val query = if (single && hint != null && hint.title.isNotBlank()) BookGrouper.cleanTitle(hint.title) else b.title
+            val meta = if (Store.onlineCovers) runCatching { Covers.identify(query, author) }.getOrNull() else null
+            val listed = described.map { it to Covers.similarity(it, b.title) }.filter { it.second >= 0.6f }.maxByOrNull { it.second }?.first
+            val fallback = listed ?: if (single && hint != null && hint.title.isNotBlank()) BookGrouper.cleanTitle(hint.title) else null
+            val notes = mutableListOf<String>()
+            if (single && hint != null) notes += "From your search: ${hint.title}" + (if (hint.author.isNotEmpty()) " \u2014 ${hint.author}" else "") + (if (hint.year.isNotEmpty()) " (${hint.year})" else "")
+            if (listed != null) notes += "Listed on the page as: $listed"
+            ReviewBook(i, (meta?.title ?: fallback ?: b.title).replace('/', '-').trim().ifBlank { b.title }, author.ifBlank { meta?.author.orEmpty() }, b.title, meta, b.files, note = notes.joinToString("\n"))
         }
         UploadReview.pending[torrent.id] = Review(torrent.id, torrent.name, books)
         val n = books.size
