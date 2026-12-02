@@ -1016,7 +1016,7 @@ private fun statusText(book: Book, prog: Progress?): String = when {
 }
 
 /** Hold, then drag. [onEnd] gets true if the finger actually moved (a drag), false for a plain long press. */
-private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, onEnd: (Boolean) -> Unit): Modifier = composed {
+private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, immediate: Boolean = false, onEnd: (Boolean) -> Unit): Modifier = composed {
     val d by androidx.compose.runtime.rememberUpdatedState(onDrag)
     val e by androidx.compose.runtime.rememberUpdatedState(onEnd)
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -1039,6 +1039,17 @@ private fun Modifier.longPressDrag(key: Any, onDrag: (Offset) -> Unit, onEnd: (B
             }
             if (cancelled != null) return@awaitEachGesture // a tap or a scroll: not ours
             haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            if (immediate) {
+                // Nothing here can be dragged (inside a stack): open the menu as soon as the hold registers.
+                e(false)
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Initial)
+                    val ch = ev.changes.firstOrNull { it.id == down.id }
+                    ch?.consume()
+                    if (ch == null || !ch.pressed) break
+                }
+                return@awaitEachGesture
+            }
             var dx = 0f
             var dy = 0f
             var dragging = false
@@ -1200,7 +1211,7 @@ private fun StackSheet(
                             onFlip = { flipped = if (flipped == b.id) null else b.id },
                             onPlay = { onPlay(b) },
                             onDrag = {}, onDragEnd = {},
-                            onMenu = { onMenu(b) },
+                            onMenu = { onMenu(b) }, movable = false,
                         )
                     }
                 }
@@ -1314,7 +1325,7 @@ private fun BookActionsSheet(
 private fun BookTile(
     book: Book, prog: Progress?, flipped: Boolean, dragging: Boolean, dragOffset: Offset, hint: Int,
     onFlip: () -> Unit, onPlay: () -> Unit, onDrag: (Offset) -> Unit, onDragEnd: (Boolean) -> Unit,
-    onMenu: () -> Unit,
+    onMenu: () -> Unit, movable: Boolean = true,
 ) {
     val ctx = LocalContext.current
     val version by Covers.version.collectAsState()
@@ -1336,7 +1347,7 @@ private fun BookTile(
     val accent = MaterialTheme.colorScheme.primary
     Box(
         Modifier.zIndex(if (dragging) 1f else 0f).dropHint(hint, true, accent)
-            .longPressDrag(book.id, onDrag) { moved -> if (!moved) onMenu(); onDragEnd(moved) },
+            .longPressDrag(book.id, onDrag, immediate = !movable) { moved -> if (!moved) onMenu(); onDragEnd(moved) },
     ) {
         Column(
             Modifier.graphicsLayer {
