@@ -36,3 +36,7 @@ Bookee+ bundles `io.github.anilbeesetti:nextlib-media3ext`, which packages FFmpe
 NextLib is licensed under the GNU General Public License v3.0 (https://github.com/anilbeesetti/nextlib).
 FFmpeg is licensed under the LGPL/GPL (https://ffmpeg.org/legal.html). Because this build includes it, distributing
 the app means distributing it under GPL-3.0 terms, including making the corresponding source available.
+
+## Archive extraction
+- Apache Commons Compress (Apache-2.0) and XZ for Java (public domain): unpacks 7z archives.
+- junrar (UnRAR license, https://github.com/junrar/junrar): unpacks RAR archives. It extracts only; it cannot create RAR files.
