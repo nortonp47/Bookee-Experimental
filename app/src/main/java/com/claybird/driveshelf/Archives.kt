@@ -62,8 +62,6 @@ object Archives {
                         while (true) {
                             val e = sz.nextEntry ?: break
                             if (e.isDirectory || skipped(e.name.replace('\\', '/'))) continue
-                            // Reads exactly this entry's bytes from the archive stream.
-                            val bytes = ByteArray(maxOf(e.size, 0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
                             val out = File(dest, e.name.replace('\\', '/'))
                             if (!out.canonicalPath.startsWith(base)) throw IllegalStateException("${archive.name} has an unsafe file path and was not unpacked.")
                             out.parentFile?.mkdirs()
@@ -71,7 +69,6 @@ object Archives {
                                 val buf = ByteArray(1 shl 16)
                                 while (true) { val n = sz.read(buf); if (n < 0) break; os.write(buf, 0, n) }
                             }
-                            bytes.size // (size is only used for the room check above)
                         }
                     }
                 }
