@@ -61,6 +61,10 @@ dependencies {
     implementation("androidx.media3:media3-database:$media3")
     // FFmpeg software decoders (Opus 5.1, AAC, MP3...) for files the phone's own decoder handles badly. GPL-3.0.
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")
+    // Unpacking downloaded archives: 7z via Commons Compress (+ xz for LZMA), RAR via junrar (RAR4 only).
+    implementation("org.apache.commons:commons-compress:1.26.2")
+    implementation("org.tukaani:xz:1.9")
+    implementation("com.github.junrar:junrar:7.5.5")
 
     implementation("com.google.android.gms:play-services-auth:21.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
