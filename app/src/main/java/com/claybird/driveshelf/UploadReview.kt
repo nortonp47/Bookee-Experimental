@@ -145,17 +145,17 @@ fun UploadReviewDialog(review: Review, onClose: () -> Unit) {
                     }
                     IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close") }
                 }
-                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(review.books, key = { it.id }) { book -> ReviewCard(review, book) }
-                }
                 val count = review.books.count { it.include && it.files.isNotEmpty() }
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { review.decision = UploadReview.SKIPPED; onClose() }, modifier = Modifier.weight(1f)) { Text("Not now") }
                     Button(
                         onClick = { review.decision = UploadReview.APPROVED; onClose() },
                         enabled = count > 0,
                         modifier = Modifier.weight(1f),
                     ) { Text(if (count == 1) "Upload 1 book" else "Upload $count books") }
+                }
+                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(review.books, key = { it.id }) { book -> ReviewCard(review, book) }
                 }
             }
         }
