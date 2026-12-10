@@ -4,6 +4,7 @@ package com.claybird.driveshelf
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,9 +14,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
@@ -52,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** One book the app plans to create in Drive, as the person sees and edits it. */
 data class ReviewBook(
@@ -63,6 +73,9 @@ data class ReviewBook(
     val files: List<File>,
     val include: Boolean = true,
     val note: String = "",
+    /** Artwork the person picked in this review. Null means use the catalog match's cover, if any. */
+    val pick: CoverPick? = null,
+    val noCover: Boolean = false,
 )
 
 /** A finished torrent waiting for the person to confirm how it will be filed. */
@@ -74,7 +87,16 @@ class Review(val torrentId: String, val torrentName: String, initial: List<Revie
 
     fun approvedPlan(): List<PlannedBook> =
         books.filter { it.include && it.files.isNotEmpty() }
-            .map { PlannedBook(it.title.replace('/', '-').trim().ifBlank { it.fromName }, it.files, it.author) }
+            .map {
+                val autoCover = it.match?.cover
+                val art = when {
+                    it.noCover -> null
+                    it.pick != null -> it.pick
+                    autoCover != null -> CoverPick(autoCover, null, auto = true)
+                    else -> null
+                }
+                PlannedBook(it.title.replace('/', '-').trim().ifBlank { it.fromName }, it.files, it.author, art)
+            }
 }
 
 object UploadReview {
@@ -115,7 +137,7 @@ private fun size(bytes: Long): String = when {
 fun UploadReviewDialog(review: Review, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("Review before upload", style = MaterialTheme.typography.titleLarge)
@@ -144,12 +166,35 @@ fun UploadReviewDialog(review: Review, onClose: () -> Unit) {
 private fun ReviewCard(review: Review, book: ReviewBook) {
     val ctx = LocalContext.current
     var showFiles by remember { mutableStateOf(false) }
-    val cover by produceState<Bitmap?>(null, book.match?.cover) { value = book.match?.cover?.let { Covers.webBitmap(ctx, it) } }
+    var picking by remember { mutableStateOf(false) }
+    val shown = if (book.noCover) null else book.pick?.url ?: book.match?.cover
+    val cover by produceState<Bitmap?>(null, shown, book.pick?.bytes) {
+        val bytes = if (book.noCover) null else book.pick?.bytes
+        value = when {
+            bytes != null -> withContext(Dispatchers.IO) { android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }
+            shown != null -> Covers.webBitmap(ctx, shown)
+            else -> null
+        }
+    }
+    if (picking) ReviewArtPicker(book, onDismiss = { picking = false }) { pick, none ->
+        UploadReview.update(review, book.id) { it.copy(pick = pick, noCover = none) }
+        picking = false
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(72.dp).clip(MaterialTheme.shapes.small).let { m -> m }) {
-                    cover?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(72.dp).clip(MaterialTheme.shapes.small)
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable { picking = true },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val c = cover
+                        if (c != null) Image(c.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        else Text(if (book.noCover) "None" else "No art", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(onClick = { picking = true }) { Text("Artwork", style = MaterialTheme.typography.labelSmall) }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -209,6 +254,55 @@ private fun ReviewCard(review: Review, book: ReviewBook) {
                 }
             }
             Spacer(Modifier.height(0.dp))
+        }
+    }
+}
+
+/** Pick artwork for a book that isn't in Drive yet: catalog search, a photo from the phone, or none. */
+@Composable
+private fun ReviewArtPicker(book: ReviewBook, onDismiss: () -> Unit, onChoose: (CoverPick?, Boolean) -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var query by remember { mutableStateOf(BookGrouper.cleanTitle(book.match?.title ?: book.title)) }
+    var results by remember { mutableStateOf<List<Covers.Candidate>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var nonce by remember { mutableIntStateOf(0) }
+    val ctx = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(nonce) {
+        loading = true
+        results = Covers.webCandidates(query)
+        loading = false
+    }
+    val gallery = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch(Dispatchers.IO) {
+            val bytes = runCatching { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null && bytes.size <= 12 * 1024 * 1024) withContext(Dispatchers.Main) { onChoose(CoverPick(null, bytes), false) }
+        }
+    }
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().height(620.dp).padding(horizontal = 16.dp)) {
+            Text("Artwork for ${book.title}", style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    query, { query = it }, singleLine = true, label = { Text("Search title or series") }, modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { nonce++ }),
+                )
+                Button(onClick = { nonce++ }, modifier = Modifier.padding(start = 8.dp)) { Text("Search") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                OutlinedButton(onClick = { gallery.launch("image/*") }) { Text("From phone") }
+                OutlinedButton(onClick = { onChoose(null, true) }) { Text("No artwork") }
+                OutlinedButton(onClick = { onChoose(null, false) }) { Text("Automatic") }
+            }
+            if (loading) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            else if (results.isEmpty()) Text("Nothing found. Try fewer words, or just the series name.", Modifier.padding(8.dp))
+            LazyVerticalGrid(
+                GridCells.Fixed(3),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                gridItems(results, key = { it.kind + it.value }) { c -> CoverThumb(c) { onChoose(CoverPick(c.value, null), false) } }
+            }
         }
     }
 }

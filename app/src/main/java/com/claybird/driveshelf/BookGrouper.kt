@@ -4,7 +4,9 @@ import java.io.File
 import java.util.Locale
 
 /** One book to create in Drive: the folder name, and the local files that belong in it. */
-data class PlannedBook(val title: String, val files: List<File>, val author: String = "")
+class CoverPick(val url: String?, val bytes: ByteArray?, val auto: Boolean = false)
+
+data class PlannedBook(val title: String, val files: List<File>, val author: String = "", val cover: CoverPick? = null)
 
 /**
  * Works out which downloaded files belong together, so a torrent holding many books is filed as many books.

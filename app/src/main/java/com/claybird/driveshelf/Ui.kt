@@ -821,7 +821,7 @@ private fun ManageScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun CoverThumb(c: Covers.Candidate, onPick: () -> Unit) {
+internal fun CoverThumb(c: Covers.Candidate, onPick: () -> Unit) {
     val ctx = LocalContext.current
     val bmp by produceState<Bitmap?>(null, c.value) { value = Covers.previewBitmap(ctx, c) }
     Column(Modifier.clickable(onClick = onPick), horizontalAlignment = Alignment.CenterHorizontally) {
