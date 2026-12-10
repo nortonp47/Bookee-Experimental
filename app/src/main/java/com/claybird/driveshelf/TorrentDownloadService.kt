@@ -100,7 +100,9 @@ class TorrentDownloadService : Service() {
                     // Name the folder after the catalog's title when it is a confident match (same toggle as online covers).
                     val official = if (approved == null && Store.onlineCovers) runCatching { Covers.identify(book.title, book.author)?.title }.getOrNull() else null
                     val folderName = (official ?: book.title).replace('/', '-').trim().ifBlank { book.title }
-                    uploaded += DriveLibraryImporter.uploadBatchAndCleanup(rootId, folderName, book.files, null, deleteLocal = false).uploadedCount
+                    val res = DriveLibraryImporter.uploadBatchAndCleanup(rootId, folderName, book.files, null, deleteLocal = false)
+                    uploaded += res.uploadedCount
+                    book.cover?.let { c -> runCatching { uploadCover(res.bookFolderId, c) } }
                 }
                 // Local data is only removed once every book's files are verified in Drive.
                 if (!keepLocal) {
@@ -126,6 +128,16 @@ class TorrentDownloadService : Service() {
                 importing.remove(torrent.id)
             }
         }
+    }
+
+    /** Saves the chosen artwork into the book's Drive folder. A failure here never blocks the upload. */
+    private suspend fun uploadCover(folderId: String, c: CoverPick) = withContext(Dispatchers.IO) {
+        val bytes = c.bytes ?: c.url?.let { Covers.fetchBytes(Covers.Candidate("url", it, "")) } ?: return@withContext
+        val existing = DriveApi.listChildren(folderId).any { !it.isFolder && it.mimeType.startsWith("image/") }
+        if (existing && c.auto) return@withContext
+        val mime = PubUtil.sniffImage(bytes) ?: "image/jpeg"
+        val ext = when (mime) { "image/png" -> "png"; "image/webp" -> "webp"; else -> "jpg" }
+        DriveApi.uploadFile(folderId, "cover.$ext", bytes, mime)
     }
 
     /** Unpacks any zips first, so a series delivered as one zip is sorted like any other download. */

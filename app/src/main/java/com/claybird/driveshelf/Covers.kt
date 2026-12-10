@@ -309,9 +309,13 @@ object Covers {
     fun defaultQuery(book: Book) = cleanTitle(book.title)
 
     /** Everything worth offering: the folder's own images first, then Apple's catalog, then audiobookcovers.com. */
-    suspend fun candidates(book: Book, query: String): List<Candidate> = kotlinx.coroutines.coroutineScope {
+    suspend fun webCandidates(query: String): List<Candidate> = candidatesFor(null, query)
+
+    suspend fun candidates(book: Book, query: String): List<Candidate> = candidatesFor(book, query)
+
+    private suspend fun candidatesFor(book: Book?, query: String): List<Candidate> = kotlinx.coroutines.coroutineScope {
         val q = query.trim()
-        val folder = async { folderImages(book) }
+        val folder = async { if (book == null) emptyList() else folderImages(book) }
         val aud = async { if (q.isEmpty()) emptyList() else audible(q).filter { it.cover != null }.map { Candidate("url", it.cover!!, (it.title + " \u2014 " + it.author).take(80)) } }
         val apple = async { if (q.isEmpty()) emptyList() else itunes(q) }
         val other = async { if (q.isEmpty() || !Store.onlineCovers) emptyList() else abc(q) }
