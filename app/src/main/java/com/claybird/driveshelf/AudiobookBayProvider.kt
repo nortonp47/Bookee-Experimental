@@ -83,6 +83,17 @@ class AudiobookBayProvider(
         val pageUrl = result.detailUrl?.takeIf { it.startsWith("http") }
             ?: if ("/" in path) "${baseUrl.trimEnd('/')}/$path/" else "${baseUrl.trimEnd('/')}/abss/$path/"
         val html = getHtml(pageUrl)
+        try {
+            extractMagnet(result, html)
+        } catch (e: NoHashException) {
+            // Listings hide the info hash from signed-out visitors: sign in again with the saved login and retry once.
+            if (AbbSession.hasLogin() && AbbSession.relogin(baseUrl)) extractMagnet(result, getHtml(pageUrl)) else throw e
+        }
+    }
+
+    private class NoHashException(message: String) : IOException(message)
+
+    private fun extractMagnet(result: DiscoveryResult, html: String): String {
         val document = Jsoup.parse(html, baseUrl)
         lastDescription = document.selectFirst(".postContent, .desc")?.let { el ->
             el.select("br").before("\\n"); el.select("p").before("\\n")
@@ -91,7 +102,7 @@ class AudiobookBayProvider(
 
         // 1. The page's own magnet link, if it exposes one.
         document.select("a[href^=magnet:]").firstOrNull()?.attr("href")?.takeIf { it.contains("xt=urn:btih:", true) }
-            ?.let { return@withContext it }
+            ?.let { return it }
 
         // 2. Otherwise build it from the info hash and tracker rows.
         val title = document.selectFirst(".postTitle h1")?.text()?.trim().orEmpty().ifBlank { result.title }
@@ -111,11 +122,11 @@ class AudiobookBayProvider(
             hash = Regex("(?i)info\\s*hash[^a-f0-9]{0,200}([a-f0-9]{40})").find(document.text())?.groupValues?.get(1).orEmpty()
         }
         hash = hash.trim().lowercase()
-        if (!Regex("[a-f0-9]{40}").matches(hash)) throw IOException("AudiobookBay listing did not expose a torrent info hash.")
+        if (!Regex("[a-f0-9]{40}").matches(hash)) throw NoHashException("AudiobookBay listing did not expose a torrent info hash. You may be signed out: use Settings, Accounts, AudiobookBay, Sign in.")
         val magnet = StringBuilder("magnet:?xt=urn:btih:$hash&dn=${URLEncoder.encode(title, "UTF-8")}")
         val allTrackers = trackers.ifEmpty { DEFAULT_TRACKERS }
         allTrackers.forEach { tracker -> magnet.append("&tr=").append(URLEncoder.encode(tracker, "UTF-8")) }
-        magnet.toString()
+        return magnet.toString()
     }
 
     private fun getHtml(startUrl: String): String {
@@ -124,10 +135,12 @@ class AudiobookBayProvider(
         val manual = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
         var current = startUrl.toHttpUrlOrNull() ?: throw IOException("Invalid AudiobookBay URL.")
         repeat(6) {
+            AbbSession.restore(current.toString())
             val requestBuilder = Request.Builder().url(current).header("User-Agent", USER_AGENT).header("Accept", "text/html")
             CookieManager.getInstance().getCookie(current.toString())?.takeIf { it.isNotBlank() }
                 ?.let { requestBuilder.header("Cookie", it) }
             manual.newCall(requestBuilder.build()).execute().use { response ->
+                AbbSession.absorb(current.toString(), response.headers("Set-Cookie"))
                 if (response.code in 300..399) {
                     val location = response.header("Location")
                         ?: throw IOException("AudiobookBay returned HTTP ${response.code} with no redirect target.")
