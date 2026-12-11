@@ -1522,6 +1522,11 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
     var zBusy by remember { mutableStateOf(false) }
     var zMessage by remember { mutableStateOf<String?>(null) }
     var showAbbLogin by remember { mutableStateOf(false) }
+    var abbUser by remember { mutableStateOf("") }
+    var abbPass by remember { mutableStateOf("") }
+    var abbBusy by remember { mutableStateOf(false) }
+    var abbMsg by remember { mutableStateOf<String?>(null) }
+    var abbSaved by remember { mutableStateOf(runCatching { AbbSession.savedUser() }.getOrNull()) }
     var zUseTokens by remember { mutableStateOf(false) }
     var showZWebLogin by remember { mutableStateOf(false) }
     var zWebView by remember { mutableStateOf<WebView?>(null) }
@@ -1808,15 +1813,34 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
     }
     if (showAbbLogin) {
         AlertDialog(onDismissRequest = { showAbbLogin = false }, title = { Text("AudiobookBay sign-in") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Sign in to the main AudiobookBay site. The community forum uses a separate account.")
+                if (abbSaved != null) {
+                    Text("Saved login: $abbSaved. Bookee signs in again by itself when the session runs out.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { AbbSession.forgetLogin(); abbSaved = null; abbMsg = "Saved login removed from this phone." }) { Text("Forget saved login") }
+                } else {
+                    Text("Or enter your login once. It is kept encrypted on this phone only, and used just to sign in to AudiobookBay again when needed.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(abbUser, { abbUser = it }, singleLine = true, label = { Text("Username") }, modifier = Modifier.fillMaxWidth(), enabled = !abbBusy)
+                    OutlinedTextField(abbPass, { abbPass = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), enabled = !abbBusy)
+                    Button(enabled = !abbBusy && abbUser.isNotBlank() && abbPass.isNotEmpty(), onClick = {
+                        abbBusy = true; abbMsg = null
+                        settingsScope.launch {
+                            AbbSession.saveLogin(abbUser.trim(), abbPass)
+                            val ok = runCatching { AbbSession.relogin(normalizeAbbHost(abbHost)) }.getOrDefault(false)
+                            if (ok) { abbSaved = abbUser.trim(); abbPass = ""; abbMsg = "Signed in and remembered." }
+                            else { AbbSession.forgetLogin(); abbMsg = "Couldn't sign in automatically (wrong login, or the site wants a check). Nothing was saved. Sign in on the page below instead." }
+                            abbBusy = false
+                        }
+                    }) { Text(if (abbBusy) "Signing in…" else "Sign in & remember") }
+                }
+                abbMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
                 AndroidView(factory = { ctx -> WebView(ctx).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true
                     CookieManager.getInstance().setAcceptCookie(true); webViewClient = HttpsUpgradeWebViewClient()
                     loadUrl(normalizeAbbHost(abbHost) + "/member/login.php?r=%2F")
-                } }, modifier = Modifier.fillMaxWidth().height(440.dp))
+                } }, modifier = Modifier.fillMaxWidth().height(340.dp))
             } },
-            confirmButton = { TextButton(onClick = { CookieManager.getInstance().flush(); showAbbLogin = false }) { Text("Done") } },
+            confirmButton = { TextButton(onClick = { CookieManager.getInstance().flush(); AbbSession.snapshot(normalizeAbbHost(abbHost)); showAbbLogin = false }) { Text("Done") } },
             dismissButton = { TextButton(onClick = { showAbbLogin = false }) { Text("Close") } })
     }
 
