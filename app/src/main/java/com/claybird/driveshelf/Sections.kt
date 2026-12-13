@@ -1,7 +1,7 @@
 package com.claybird.driveshelf
 
 /** One place you can jump to in a book: a chapter inside a file, or a whole file when it has no chapters of its own. */
-data class Section(val fileIndex: Int, val startMs: Long, val title: String)
+data class ChapterEntry(val fileIndex: Int, val startMs: Long, val title: String)
 
 /**
  * Builds one chapter list for the whole book and names its entries.
@@ -26,12 +26,12 @@ object Sections {
         return rest.ifBlank { base }
     }
 
-    fun of(book: Book): List<Section> {
-        val out = mutableListOf<Section>()
+    fun of(book: Book): List<ChapterEntry> {
+        val out = mutableListOf<ChapterEntry>()
         book.files.forEachIndexed { i, f ->
             val chs = Store.chapters(f.id)
-            if (chs != null && chs.size >= 2) chs.forEach { out += Section(i, it.startMs, it.title.trim()) }
-            else out += Section(i, 0L, titleFromFile(f.name))
+            if (chs != null && chs.size >= 2) chs.forEach { out += ChapterEntry(i, it.startMs, it.title.trim()) }
+            else out += ChapterEntry(i, 0L, titleFromFile(f.name))
         }
         return out
     }
@@ -39,7 +39,7 @@ object Sections {
     private fun generic(title: String) = title.isBlank() || GENERIC.matches(title.trim())
 
     /** Display names, in the same order as [sections]. */
-    fun labels(bookId: String, sections: List<Section>): List<String> {
+    fun labels(bookId: String, sections: List<ChapterEntry>): List<String> {
         val manual = Store.chapterStart(bookId)?.takeIf { it in sections.indices }
         if (manual != null) return manualLabels(sections, manual)
         var anchor = 0
@@ -57,7 +57,7 @@ object Sections {
         }
     }
 
-    private fun manualLabels(sections: List<Section>, first: Int): List<String> {
+    private fun manualLabels(sections: List<ChapterEntry>, first: Int): List<String> {
         var front = 0
         var n = 0
         return sections.mapIndexed { i, s ->
@@ -73,7 +73,7 @@ object Sections {
     }
 
     /** Index of the entry being played. */
-    fun indexAt(sections: List<Section>, fileIndex: Int, posMs: Long): Int {
+    fun indexAt(sections: List<ChapterEntry>, fileIndex: Int, posMs: Long): Int {
         var idx = sections.indexOfFirst { it.fileIndex == fileIndex }.takeIf { it >= 0 } ?: return 0
         for (i in sections.indices) if (sections[i].fileIndex == fileIndex && sections[i].startMs <= posMs) idx = i
         return idx
