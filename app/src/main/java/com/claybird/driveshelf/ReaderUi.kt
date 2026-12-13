@@ -122,6 +122,15 @@ fun ReaderScreen(book: Ebook, onBack: () -> Unit) {
     LaunchedEffect(book.id) { s.open() }
     DisposableEffect(book.id) { onDispose { s.close() } }
 
+    // Volume buttons turn pages (volume down = forward) unless a panel is open or the person turned this off.
+    DisposableEffect(s) {
+        VolumeKeys.handler = { forward ->
+            if (!s.prefs.volumeKeys || s.sheet != null) false
+            else { if (forward) s.next() else s.prev(); true }
+        }
+        onDispose { VolumeKeys.handler = null }
+    }
+
     // Draw behind the camera cutout while reading; the text is pushed below it and the header sits either side of it.
     DisposableEffect(Unit) {
         val w = activity?.window
@@ -546,13 +555,14 @@ private fun ReaderSettings(s: ReaderSession) {
         }
         if (!p.scrollMode && !s.comic) SwitchRow("Two pages side by side when rotated", "Shows a two-page spread in landscape", p.twoPage) { s.updatePrefs(p.copy(twoPage = it)) }
         if (!p.scrollMode || s.comic) SwitchRow("Animate page turns", null, p.animate) { s.updatePrefs(p.copy(animate = it)) }
+        SwitchRow("Turn pages with the volume buttons", "Volume down is the next page, volume up the previous one. Off, they control the volume as usual.", p.volumeKeys) { s.updatePrefs(p.copy(volumeKeys = it), reload = false) }
         SwitchRow("Swap left and right tap zones", null, p.swapTaps) { s.updatePrefs(p.copy(swapTaps = it)) }
         if (s.comic) SwitchRow("Right-to-left (manga)", null, p.rtl) { s.updatePrefs(p.copy(rtl = it)) }
         SwitchRow("Keep screen on", null, p.keepOn) { s.updatePrefs(p.copy(keepOn = it), reload = false) }
         SwitchRow("Use system brightness", null, p.brightness < 0f) { s.updatePrefs(p.copy(brightness = if (it) -1f else 0.6f), reload = false) }
         if (p.brightness >= 0f) PrefSlider("Brightness", p.brightness, 0.02f..1f, { "${(it * 100).toInt()}%" }) { s.updatePrefs(p.copy(brightness = it), reload = false) }
         Text(
-            "Tap the left or right edge, or swipe, to turn pages. Tap the middle for controls. The volume buttons are never used, so they keep controlling your audiobook.",
+            "Tap the left or right edge, or swipe, to turn pages. Tap the middle for controls.",
             style = MaterialTheme.typography.bodySmall,
         )
         Spacer(Modifier.height(24.dp))

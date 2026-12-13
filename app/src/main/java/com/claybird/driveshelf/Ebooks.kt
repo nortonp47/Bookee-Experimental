@@ -120,6 +120,7 @@ data class ReaderPrefs(
     val brightness: Float = -1f,       // -1 = system
     val keepOn: Boolean = true,
     val ttsRate: Float = 1f,
+    val volumeKeys: Boolean = true,    // volume down = next page, volume up = previous, while a book is open
 )
 
 object EbookStore {
@@ -232,6 +233,7 @@ object EbookStore {
             brightness = sp.getFloat("p_bright", d.brightness),
             keepOn = sp.getBoolean("p_keepon", d.keepOn),
             ttsRate = sp.getFloat("p_tts", d.ttsRate),
+            volumeKeys = sp.getBoolean("p_volkeys", d.volumeKeys),
         )
     }
 
@@ -243,7 +245,7 @@ object EbookStore {
             .putString("p_align", p.align).putBoolean("p_hyph", p.hyphenate).putBoolean("p_override", p.overrideStyles)
             .putBoolean("p_scroll", p.scrollMode).putBoolean("p_two2", p.twoPage).putBoolean("p_anim", p.animate).putBoolean("p_swap", p.swapTaps)
             .putBoolean("p_rtl", p.rtl).putFloat("p_bright", p.brightness).putBoolean("p_keepon", p.keepOn)
-            .putFloat("p_tts", p.ttsRate)
+            .putFloat("p_tts", p.ttsRate).putBoolean("p_volkeys", p.volumeKeys)
             .apply()
     }
 

@@ -226,6 +226,12 @@ private fun PdfViewer(book: Ebook, doc: PdfDoc, onBack: () -> Unit) {
         scope.launch { if (rp.animate) pager.animateScrollToPage(t) else pager.scrollToPage(t) }
     }
 
+    val volumeKeysOn by androidx.compose.runtime.rememberUpdatedState(rp.volumeKeys)
+    DisposableEffect(Unit) {
+        VolumeKeys.handler = { forward -> if (!volumeKeysOn || jump || marksDialog) false else { step(if (forward) 1 else -1); true } }
+        onDispose { VolumeKeys.handler = null }
+    }
+
     // Save the position as pages turn; sync on the way out.
     LaunchedEffect(pager) {
         snapshotFlow { pager.currentPage }.collect { sp ->
