@@ -1676,6 +1676,23 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                     }
                 }
                 Text("Headset and notification buttons pick this up next time the app starts.", style = MaterialTheme.typography.bodySmall)
+                var smart by remember { mutableStateOf(Store.smartRewind) }
+                SettingSwitch("Smart rewind", "Backs up a little when you press play after a pause: a few seconds after a minute, up to 30 after a couple of hours.", smart) { smart = it; Store.smartRewind = it }
+                var fade by remember { mutableStateOf(Store.sleepFade) }
+                SettingSwitch("Fade out before the sleep timer stops", "Lowers the volume over the last 15 seconds.", fade) { fade = it; Store.sleepFade = it }
+                var shake by remember { mutableStateOf(Store.sleepShake) }
+                SettingSwitch("Shake to add 10 minutes", "While the sleep timer runs. May not work with the screen off on some phones.", shake) { shake = it; Store.sleepShake = it }
+                var nextBook by remember { mutableStateOf(Store.autoNextBook) }
+                SettingSwitch("Play the next book in a stack", "When a book in a stack finishes, the next one you haven't finished starts.", nextBook) { nextBook = it; Store.autoNextBook = it }
+                var silence by remember { mutableStateOf(Store.skipSilence) }
+                SettingSwitch("Skip silence", "Shortens long pauses in the recording. Takes a few seconds to apply.", silence) { silence = it; Store.skipSilence = it }
+                var boost by remember { mutableIntStateOf(Store.boostDb) }
+                Text("Volume boost for quiet recordings")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Off", 3 to "+3 dB", 6 to "+6 dB", 9 to "+9 dB").forEach { (v, label) ->
+                        FilterChip(selected = boost == v, onClick = { boost = v; Store.boostDb = v }, label = { Text(label) })
+                    }
+                }
                 var mix by remember { mutableStateOf(Store.downmixStereo) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -1847,6 +1864,17 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
 }
 
 @Composable
+private fun SettingSwitch(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(sub, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
 private fun SkipButton(back: Boolean, seconds: Int, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(onClick = onClick, modifier = Modifier.size(60.dp)) {
@@ -1917,6 +1945,20 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
     val fileId = book?.files?.getOrNull(p.index)?.id
     val chapters = remember(fileId, iv) { fileId?.let { Store.chapters(it) } ?: emptyList() }
     val chapterIdx = if (chapters.size >= 2) Store.chapterAt(chapters, pos) else -1
+    var numbering by remember { mutableIntStateOf(0) }
+    var numberFor by remember { mutableStateOf<Int?>(null) }
+    val sections = remember(book, iv) { if (book != null) Sections.of(book) else emptyList() }
+    val labels = remember(sections, numbering) { if (book != null) Sections.labels(book.id, sections) else emptyList() }
+    val sectionIdx = if (sections.size >= 2) Sections.indexAt(sections, p.index, pos) else -1
+    numberFor?.let { i ->
+        AlertDialog(
+            onDismissRequest = { numberFor = null },
+            title = { Text(labels.getOrNull(i).orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = { Text("Make this entry Chapter 1? Everything before it becomes front matter (intro, acknowledgements) and the rest is numbered from here.") },
+            confirmButton = { TextButton(onClick = { book?.let { Store.setChapterStart(it.id, i) }; numbering++; numberFor = null }) { Text("Make this Chapter 1") } },
+            dismissButton = { TextButton(onClick = { book?.let { Store.setChapterStart(it.id, null) }; numbering++; numberFor = null }) { Text("Reset numbering") } },
+        )
+    }
 
     LaunchedEffect(c) {
         while (true) {
@@ -1932,14 +1974,18 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
         ModalBottomSheet(onDismissRequest = { sheet = false }) {
             val marks = s.bookmarks.filter { it.bookId == book.id }
             LazyColumn(Modifier.padding(bottom = 24.dp)) {
-                if (chapters.size >= 2) {
+                if (sections.size >= 2) {
                     item { Text("Chapters", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
-                    items(chapters.size) { i ->
+                    item { Text("Hold an entry and choose \u201cMake this Chapter 1\u201d if the numbering is off.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall) }
+                    items(sections.size) { i ->
                         ListItem(
-                            modifier = Modifier.clickable { AppModel.seekInFile(chapters[i].startMs); sheet = false },
-                            headlineContent = { Text(chapters[i].title.ifBlank { "Chapter ${i + 1}" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = { Text(fmt(chapters[i].startMs)) },
-                            trailingContent = if (i == chapterIdx) ({ Text("Playing") }) else null,
+                            modifier = Modifier.combinedClickable(
+                                onClick = { AppModel.jumpTo(sections[i].fileIndex, sections[i].startMs); sheet = false },
+                                onLongClick = { numberFor = i },
+                            ),
+                            headlineContent = { Text(labels[i], maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { Text(fmt(sections[i].startMs) + if (book.files.size > 1) "  \u2022  part ${sections[i].fileIndex + 1}" else "") },
+                            trailingContent = if (i == sectionIdx) ({ Text("Playing") }) else null,
                         )
                     }
                 }
@@ -1953,16 +1999,6 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
                             IconButton(onClick = { AppModel.deleteBookmark(m.id) }) { Icon(Icons.Filled.Delete, "Delete bookmark") }
                         },
                     )
-                }
-                if (book.files.size > 1) {
-                    item { Text("Parts", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.titleMedium) }
-                    items(book.files.size) { i ->
-                        ListItem(
-                            modifier = Modifier.clickable { AppModel.jumpTo(i, 0L); sheet = false },
-                            headlineContent = { Text(book.files[i].name.substringBeforeLast('.'), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            supportingContent = if (i == p.index) ({ Text("Playing") }) else null,
-                        )
-                    }
                 }
             }
         }
@@ -2013,7 +2049,7 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
             Text(p.bookTitle, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(8.dp))
             Text(
-                if (p.count > 1) "${p.title}  (${p.index + 1}/${p.count})" else p.title,
+                (if (sectionIdx >= 0) labels.getOrNull(sectionIdx) ?: p.title else p.title) + (if (p.count > 1) "  (${p.index + 1}/${p.count})" else ""),
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -2075,7 +2111,8 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
                         listOf(15, 30, 45, 60).forEach { m ->
                             DropdownMenuItem(text = { Text("$m minutes") }, onClick = { AppModel.setSleep(m); sleepMenu = false })
                         }
-                        DropdownMenuItem(text = { Text("End of this file") }, onClick = { AppModel.setSleep(null, true); sleepMenu = false })
+                        DropdownMenuItem(text = { Text("End of this chapter") }, onClick = { AppModel.setSleep(null, atEndOfChapter = true); sleepMenu = false })
+                        DropdownMenuItem(text = { Text("End of this file") }, onClick = { AppModel.setSleep(null, atEndOfFile = true); sleepMenu = false })
                         DropdownMenuItem(text = { Text("Off") }, onClick = { AppModel.setSleep(null); sleepMenu = false })
                     }
                 }

@@ -48,6 +48,11 @@ class PlaybackService : MediaLibraryService() {
     private var session: MediaLibrarySession? = null
     private lateinit var player: ExoPlayer
     private var errorRetries = 0
+    private var pausedAt = 0L
+    private var pausedIdx = -1
+    private var pausedPos = -1L
+    private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
+    private var enhancerSession = -1
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -112,6 +117,21 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = save()
 
+            // Smart rewind: back up a little more the longer playback was paused (only if you haven't moved the position yourself).
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady) {
+                    pausedAt = System.currentTimeMillis()
+                    pausedIdx = player.currentMediaItemIndex
+                    pausedPos = player.currentPosition
+                } else if (Store.smartRewind && pausedAt > 0L) {
+                    val back = rewindFor(System.currentTimeMillis() - pausedAt)
+                    if (back > 0 && player.currentMediaItemIndex == pausedIdx && kotlin.math.abs(player.currentPosition - pausedPos) < 2_000) {
+                        player.seekTo((player.currentPosition - back).coerceAtLeast(0L))
+                    }
+                    pausedAt = 0L
+                }
+            }
+
             // A dropped stream (dead connection after a long pause, expired link) leaves the player idle, where
             // play() silently does nothing. Re-prepare it a couple of times so Resume just works.
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -127,7 +147,7 @@ class PlaybackService : MediaLibraryService() {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) recordDuration()
+                if (state == Player.STATE_READY) { recordDuration(); applyAudioPrefs() }
                 if (state == Player.STATE_ENDED) save(finished = true)
             }
         })
@@ -144,12 +164,31 @@ class PlaybackService : MediaLibraryService() {
             var ticks = 0
             while (true) {
                 delay(5_000)
+                applyAudioPrefs()
                 if (player.isPlaying) {
                     save()
                     if (++ticks % 12 == 0) syncSoon()
                 }
             }
         }
+    }
+
+    /** Skip silence and the volume boost follow the settings; checked every few seconds and when playback starts. */
+    private fun applyAudioPrefs() {
+        if (player.skipSilenceEnabled != Store.skipSilence) player.skipSilenceEnabled = Store.skipSilence
+        val gain = Store.boostDb * 100
+        if (gain == 0) {
+            enhancer?.release(); enhancer = null; enhancerSession = -1
+            return
+        }
+        val sid = player.audioSessionId
+        if (sid == C.AUDIO_SESSION_ID_UNSET) return
+        if (enhancer == null || enhancerSession != sid) {
+            enhancer?.release()
+            enhancer = runCatching { android.media.audiofx.LoudnessEnhancer(sid).also { it.enabled = true } }.getOrNull()
+            enhancerSession = sid
+        }
+        runCatching { enhancer?.setTargetGain(gain) }
     }
 
     /** Learn each file's length the first time it plays; powers whole-book progress and time left. */
@@ -189,6 +228,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         save()
+        enhancer?.release(); enhancer = null
         session?.run {
             player.release()
             release()
@@ -315,6 +355,16 @@ class PlaybackService : MediaLibraryService() {
 
         /** How far to back up when a book is loaded fresh (app was closed): enough to recover the thread. */
         const val REOPEN_REWIND_MS = 30_000L
+
+        /** How far to back up after being paused for [awayMs]. */
+        fun rewindFor(awayMs: Long): Long = when {
+            awayMs < 10_000 -> 0L
+            awayMs < 60_000 -> 2_000L
+            awayMs < 300_000 -> 5_000L
+            awayMs < 1_800_000 -> 10_000L
+            awayMs < 7_200_000 -> 20_000L
+            else -> 30_000L
+        }
 
         /** Attempts (with waits growing to 5 s) before a failed stream request is reported as an error. */
         const val RETRY_COUNT = 15

@@ -247,6 +247,49 @@ object Store {
         sp.edit().putString("speeds", o.toString()).apply()
     }
 
+    /** Back up a little when you press play after a pause: more the longer you were away. */
+    var smartRewind: Boolean
+        get() = sp.getBoolean("smart_rewind", true)
+        set(v) { sp.edit().putBoolean("smart_rewind", v).apply() }
+
+    /** Fade the sound out over the last seconds before the sleep timer stops playback. */
+    var sleepFade: Boolean
+        get() = sp.getBoolean("sleep_fade", true)
+        set(v) { sp.edit().putBoolean("sleep_fade", v).apply() }
+
+    /** Shaking the phone while the sleep timer runs adds ten minutes. */
+    var sleepShake: Boolean
+        get() = sp.getBoolean("sleep_shake", true)
+        set(v) { sp.edit().putBoolean("sleep_shake", v).apply() }
+
+    /** When a book in a stack finishes, start the next unfinished one. */
+    var autoNextBook: Boolean
+        get() = sp.getBoolean("auto_next_book", true)
+        set(v) { sp.edit().putBoolean("auto_next_book", v).apply() }
+
+    var skipSilence: Boolean
+        get() = sp.getBoolean("skip_silence", false)
+        set(v) { sp.edit().putBoolean("skip_silence", v).apply() }
+
+    /** Extra volume in decibels for quiet recordings: 0, 3, 6 or 9. */
+    var boostDb: Int
+        get() = sp.getInt("boost_db", 0)
+        set(v) { sp.edit().putInt("boost_db", v).apply() }
+
+    /** Which entry in a book's chapter list the person says is Chapter 1. Null = work it out from the names. */
+    @Synchronized
+    fun chapterStart(bookId: String): Int? {
+        val raw = sp.getString("chapter_start", null) ?: return null
+        return runCatching { JSONObject(raw).optInt(bookId, -1).takeIf { it >= 0 } }.getOrNull()
+    }
+
+    @Synchronized
+    fun setChapterStart(bookId: String, index: Int?) {
+        val o = runCatching { JSONObject(sp.getString("chapter_start", null) ?: "{}") }.getOrDefault(JSONObject())
+        if (index == null) o.remove(bookId) else o.put(bookId, index)
+        sp.edit().putString("chapter_start", o.toString()).apply()
+    }
+
     // ---- library cache ----
 
     @Synchronized
