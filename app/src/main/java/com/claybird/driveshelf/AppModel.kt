@@ -2,6 +2,10 @@ package com.claybird.driveshelf
 
 import android.content.ComponentName
 import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
@@ -76,7 +80,10 @@ object AppModel {
     fun appContext(): Context = appCtx
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var sleepJob: Job? = null
-    private var sleepAtEnd = false
+    private enum class SleepKind { OFF, TIMER, FILE, CHAPTER }
+    private var sleepKind = SleepKind.OFF
+    private var sleepDeadline = 0L
+    private var shakeListener: SensorEventListener? = null
     private var started = false
 
     fun init(ctx: Context) {
@@ -107,12 +114,15 @@ object AppModel {
             controller = c
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refreshPlayer()
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED) playNextInStack()
+                }
                 override fun onPositionDiscontinuity(
                     oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
                 ) {
-                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && sleepAtEnd) {
-                        sleepAtEnd = false
-                        c.pause()
+                    // Safety net: the sleep timer normally stops playback just before the end of the file or chapter.
+                    if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && (sleepKind == SleepKind.FILE || sleepKind == SleepKind.CHAPTER)) {
+                        finishSleep(pause = true)
                         refreshPlayer()
                     }
                 }
@@ -402,21 +412,113 @@ object AppModel {
         c.play()
     }
 
-    fun setSleep(minutes: Int?, atEndOfFile: Boolean = false) {
+    fun setSleep(minutes: Int?, atEndOfFile: Boolean = false, atEndOfChapter: Boolean = false) {
         sleepJob?.cancel()
-        sleepAtEnd = atEndOfFile
-        when {
-            minutes != null -> {
-                player.value = player.value.copy(sleepLabel = "$minutes min")
-                sleepJob = scope.launch {
-                    delay(minutes * 60_000L)
-                    controller?.pause()
-                    player.value = player.value.copy(sleepLabel = null)
+        stopShake()
+        controller?.volume = 1f
+        sleepKind = when {
+            minutes != null -> SleepKind.TIMER
+            atEndOfChapter -> SleepKind.CHAPTER
+            atEndOfFile -> SleepKind.FILE
+            else -> SleepKind.OFF
+        }
+        if (minutes != null) sleepDeadline = System.currentTimeMillis() + minutes * 60_000L
+        player.value = player.value.copy(sleepLabel = sleepLabel())
+        if (sleepKind == SleepKind.OFF) return
+        if (Store.sleepShake) startShake()
+        sleepJob = scope.launch {
+            while (true) {
+                delay(250)
+                val c = controller ?: continue
+                val remaining = sleepRemainingMs(c) ?: continue
+                val label = sleepLabel()
+                if (player.value.sleepLabel != label) player.value = player.value.copy(sleepLabel = label)
+                val fade = if (Store.sleepFade) 15_000L else 0L
+                if (fade > 0 && remaining in 0..fade && c.isPlaying) c.volume = (remaining.toFloat() / fade).coerceIn(0f, 1f)
+                else if (c.volume != 1f) c.volume = 1f
+                if (remaining <= 300) {
+                    finishSleep(pause = true)
+                    return@launch
                 }
             }
-            atEndOfFile -> player.value = player.value.copy(sleepLabel = "End of file")
-            else -> player.value = player.value.copy(sleepLabel = null)
         }
+    }
+
+    private fun sleepLabel(): String? = when (sleepKind) {
+        SleepKind.OFF -> null
+        SleepKind.FILE -> "End of file"
+        SleepKind.CHAPTER -> "End of chapter"
+        SleepKind.TIMER -> "${((sleepDeadline - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L} min"
+    }
+
+    private fun finishSleep(pause: Boolean) {
+        sleepJob?.cancel()
+        stopShake()
+        sleepKind = SleepKind.OFF
+        controller?.let { if (pause) it.pause(); it.volume = 1f }
+        player.value = player.value.copy(sleepLabel = null)
+    }
+
+    /** Wall-clock time until the timer should stop playback, or null when it can't be worked out yet. */
+    private fun sleepRemainingMs(c: MediaController): Long? {
+        val speed = c.playbackParameters.speed.coerceAtLeast(0.1f)
+        return when (sleepKind) {
+            SleepKind.OFF -> null
+            SleepKind.TIMER -> sleepDeadline - System.currentTimeMillis()
+            SleepKind.FILE -> c.duration.takeIf { it > 0 }?.let { ((it - c.currentPosition) / speed).toLong() }
+            SleepKind.CHAPTER -> {
+                val dur = c.duration.takeIf { it > 0 } ?: return null
+                val book = state.value.books.firstOrNull { it.id == player.value.bookId }
+                val fileId = book?.files?.getOrNull(c.currentMediaItemIndex)?.id
+                val chs = fileId?.let { Store.chapters(it) }
+                val end = if (chs != null && chs.size >= 2) chs.getOrNull(Store.chapterAt(chs, c.currentPosition) + 1)?.startMs ?: dur else dur
+                ((end - c.currentPosition) / speed).toLong()
+            }
+        }
+    }
+
+    /** Shake while the timer runs: ten more minutes. */
+    private fun extendSleep() {
+        if (sleepKind == SleepKind.OFF) return
+        sleepDeadline = (if (sleepKind == SleepKind.TIMER) sleepDeadline else System.currentTimeMillis()) + 10 * 60_000L
+        sleepKind = SleepKind.TIMER
+        controller?.volume = 1f
+        player.value = player.value.copy(sleepLabel = sleepLabel())
+    }
+
+    private fun startShake() {
+        val sm = appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
+        val acc = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        var last = 0L
+        val l = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                val g = kotlin.math.sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / SensorManager.GRAVITY_EARTH
+                val now = System.currentTimeMillis()
+                if (g > 2.6f && now - last > 2_000) { last = now; extendSleep() }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+        shakeListener = l
+        sm.registerListener(l, acc, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    private fun stopShake() {
+        val l = shakeListener ?: return
+        (appCtx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)?.unregisterListener(l)
+        shakeListener = null
+    }
+
+    /** When a book in a stack ends, start the next one in the stack that you haven't finished. */
+    private fun playNextInStack() {
+        if (!Store.autoNextBook) return
+        val id = player.value.bookId.takeIf { it.isNotEmpty() } ?: return
+        val shelf = Store.shelves.firstOrNull { id in it.bookIds } ?: return
+        val books = state.value.books
+        val prog = Store.progress()
+        val next = shelf.bookIds.drop(shelf.bookIds.indexOf(id) + 1)
+            .mapNotNull { bid -> books.firstOrNull { it.id == bid } }
+            .firstOrNull { it.id !in state.value.hidden && prog[it.id]?.finished != true } ?: return
+        play(next)
     }
 
     // ---- bookmarks ----
