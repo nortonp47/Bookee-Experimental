@@ -55,6 +55,19 @@ class MainActivity : ComponentActivity() {
             .addOnFailureListener { cb(false) }
     }
 
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        val code = event.keyCode
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || code == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+            val h = VolumeKeys.handler
+            if (h != null) {
+                // Act on the press (and on holding the button down to keep turning); swallow the release too.
+                if (event.action == android.view.KeyEvent.ACTION_UP) return true
+                if (h(code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onStart() {
