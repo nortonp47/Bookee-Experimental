@@ -29,6 +29,8 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -191,6 +193,15 @@ class PlaybackService : MediaLibraryService() {
         override fun seekToPrevious() = seekBack()
         override fun seekToNext() = seekForward()
 
+        // Pixel's media tile and lock screen only draw previous/next and custom actions. With previous/next hidden,
+        // the tile shows our back/forward custom actions in those slots (the way Pocket Casts does).
+        override fun getAvailableCommands(): Player.Commands = super.getAvailableCommands().buildUpon()
+            .removeAll(
+                Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            ).build()
+        override fun isCommandAvailable(command: Int): Boolean = availableCommands.contains(command)
+
         private fun skipBy(delta: Long) {
             val d = duration
             val target = currentPosition + delta
@@ -221,10 +232,18 @@ class PlaybackService : MediaLibraryService() {
         }
         session?.setMediaButtonPreferences(
             ImmutableList.of(
-                CommandButton.Builder(backIcon).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back $back seconds").setSlots(CommandButton.SLOT_BACK).build(),
-                CommandButton.Builder(fwdIcon).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Forward $fwd seconds").setSlots(CommandButton.SLOT_FORWARD).build(),
+                CommandButton.Builder(backIcon).setSessionCommand(CMD_BACK).setDisplayName("Back $back seconds").build(),
+                CommandButton.Builder(fwdIcon).setSessionCommand(CMD_FORWARD).setDisplayName("Forward $fwd seconds").build(),
             ),
         )
+    }
+
+    /** Skips by the configured length; past the end of a file it moves on to the next one. */
+    private fun skipBy(delta: Long) {
+        val d = player.duration
+        val target = player.currentPosition + delta
+        if (delta > 0 && d > 0 && target >= d && player.hasNextMediaItem()) player.seekTo(player.currentMediaItemIndex + 1, 0L)
+        else player.seekTo(if (d > 0) target.coerceIn(0L, d) else target.coerceAtLeast(0L))
     }
 
     /** Skip silence and the volume boost follow the settings; checked every few seconds and when playback starts. */
@@ -294,6 +313,33 @@ class PlaybackService : MediaLibraryService() {
 
     /** What Android Auto (and any other media browser) sees: a flat list of audiobooks, newest listening first. */
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(CMD_BACK).add(CMD_FORWARD).build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: android.os.Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                ACTION_BACK -> skipBy(-Store.skipBackSec * 1000L)
+                ACTION_FORWARD -> skipBy(Store.skipForwardSec * 1000L)
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        /** Headset next/previous (and fast-forward/rewind) buttons skip by your skip lengths instead of restarting the book. */
+        override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo, intent: Intent): Boolean {
+            val ev = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
+                     else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+            val key = ev?.keyCode ?: return false
+            val back = key == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS || key == android.view.KeyEvent.KEYCODE_MEDIA_REWIND
+            val fwd = key == android.view.KeyEvent.KEYCODE_MEDIA_NEXT || key == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
+            if (!back && !fwd) return false
+            if (ev.action == android.view.KeyEvent.ACTION_DOWN && ev.repeatCount == 0) skipBy(if (back) -Store.skipBackSec * 1000L else Store.skipForwardSec * 1000L)
+            return true
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession, browser: MediaSession.ControllerInfo, params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
@@ -409,6 +455,10 @@ class PlaybackService : MediaLibraryService() {
 
         /** How far to back up when a book is loaded fresh (app was closed): enough to recover the thread. */
         const val REOPEN_REWIND_MS = 30_000L
+        const val ACTION_BACK = "com.claybird.driveshelf.SKIP_BACK"
+        const val ACTION_FORWARD = "com.claybird.driveshelf.SKIP_FORWARD"
+        val CMD_BACK = SessionCommand(ACTION_BACK, android.os.Bundle.EMPTY)
+        val CMD_FORWARD = SessionCommand(ACTION_FORWARD, android.os.Bundle.EMPTY)
 
         /** How far to back up after being paused for [awayMs]. */
         fun rewindFor(awayMs: Long): Long = when {
