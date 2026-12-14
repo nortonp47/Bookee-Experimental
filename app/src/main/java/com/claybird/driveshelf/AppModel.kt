@@ -364,7 +364,7 @@ object AppModel {
         val c = controller ?: return
         val target = c.currentPosition + Store.skipForwardSec * 1000L
         val d = c.duration
-        if (d > 0 && target >= d && c.hasNextMediaItem()) c.seekToNextMediaItem() else c.seekTo(target)
+        if (d > 0 && target >= d && c.hasNextMediaItem()) stepFile(c, 1) else c.seekTo(target)
     }
 
     fun jumpTo(fileIndex: Int, positionMs: Long) {
@@ -378,6 +378,12 @@ object AppModel {
         return Store.chapters(id) ?: emptyList()
     }
 
+    /** Moves to the previous/next file by index; the session hides the plain previous/next commands from the system. */
+    private fun stepFile(c: androidx.media3.session.MediaController, delta: Int) {
+        val i = c.currentMediaItemIndex + delta
+        if (i in 0 until c.mediaItemCount) c.seekTo(i, 0L)
+    }
+
     /** Restarts the chapter, or goes to the previous chapter/file if already near the start. */
     fun previous() {
         val c = controller ?: return
@@ -388,10 +394,10 @@ object AppModel {
             when {
                 pos - chs[i].startMs > 3_000 -> c.seekTo(chs[i].startMs)
                 i > 0 -> c.seekTo(chs[i - 1].startMs)
-                else -> c.seekToPreviousMediaItem()
+                else -> stepFile(c, -1)
             }
         } else {
-            c.seekToPreviousMediaItem()
+            stepFile(c, -1)
         }
     }
 
@@ -400,9 +406,9 @@ object AppModel {
         val chs = currentChapters()
         if (chs.size >= 2) {
             val i = Store.chapterAt(chs, c.currentPosition)
-            if (i + 1 < chs.size) c.seekTo(chs[i + 1].startMs) else c.seekToNextMediaItem()
+            if (i + 1 < chs.size) c.seekTo(chs[i + 1].startMs) else stepFile(c, 1)
         } else {
-            c.seekToNextMediaItem()
+            stepFile(c, 1)
         }
     }
 
