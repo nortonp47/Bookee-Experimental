@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -24,6 +25,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.session.CommandButton
 import androidx.media3.session.LibraryResult
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
@@ -51,6 +53,7 @@ class PlaybackService : MediaLibraryService() {
     private var pausedAt = 0L
     private var pausedIdx = -1
     private var pausedPos = -1L
+    private var shownSkips = 0 to 0
     private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
     private var enhancerSession = -1
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -158,19 +161,70 @@ class PlaybackService : MediaLibraryService() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback()).setSessionActivity(open).build()
+        session = MediaLibrarySession.Builder(this, SafePlayer(player), LibraryCallback()).setSessionActivity(open).build()
+        updateMediaButtons()
 
         scope.launch {
             var ticks = 0
             while (true) {
                 delay(5_000)
                 applyAudioPrefs()
+                updateMediaButtons()
                 if (player.isPlaying) {
                     save()
                     if (++ticks % 12 == 0) syncSoon()
                 }
             }
         }
+    }
+
+    /**
+     * What headsets, the notification, the lock screen and the car see as "previous" and "next".
+     * They used to restart the current file, which for a one-file audiobook is the start of the book, so a
+     * stray press on earbuds threw away your place. Now they just skip back and forward by your skip lengths.
+     */
+    private inner class SafePlayer(p: ExoPlayer) : ForwardingPlayer(p) {
+        override fun getSeekBackIncrement(): Long = Store.skipBackSec * 1000L
+        override fun getSeekForwardIncrement(): Long = Store.skipForwardSec * 1000L
+        override fun seekBack() = skipBy(-Store.skipBackSec * 1000L)
+        override fun seekForward() = skipBy(Store.skipForwardSec * 1000L)
+        override fun seekToPrevious() = seekBack()
+        override fun seekToNext() = seekForward()
+
+        private fun skipBy(delta: Long) {
+            val d = duration
+            val target = currentPosition + delta
+            if (delta > 0 && d > 0 && target >= d && hasNextMediaItem()) seekToNextMediaItem()
+            else seekTo(if (d > 0) target.coerceIn(0L, d) else target.coerceAtLeast(0L))
+        }
+    }
+
+    /** Notification and lock screen show "back N seconds" and "forward N seconds" around play/pause, using your skip lengths. */
+    private fun updateMediaButtons() {
+        val back = Store.skipBackSec
+        val fwd = Store.skipForwardSec
+        if (shownSkips == back to fwd) return
+        shownSkips = back to fwd
+        val backIcon = when (back) {
+            5 -> CommandButton.ICON_SKIP_BACK_5
+            10 -> CommandButton.ICON_SKIP_BACK_10
+            15 -> CommandButton.ICON_SKIP_BACK_15
+            30 -> CommandButton.ICON_SKIP_BACK_30
+            else -> CommandButton.ICON_SKIP_BACK
+        }
+        val fwdIcon = when (fwd) {
+            5 -> CommandButton.ICON_SKIP_FORWARD_5
+            10 -> CommandButton.ICON_SKIP_FORWARD_10
+            15 -> CommandButton.ICON_SKIP_FORWARD_15
+            30 -> CommandButton.ICON_SKIP_FORWARD_30
+            else -> CommandButton.ICON_SKIP_FORWARD
+        }
+        session?.setMediaButtonPreferences(
+            ImmutableList.of(
+                CommandButton.Builder(backIcon).setPlayerCommand(Player.COMMAND_SEEK_BACK).setDisplayName("Back $back seconds").setSlots(CommandButton.SLOT_BACK).build(),
+                CommandButton.Builder(fwdIcon).setPlayerCommand(Player.COMMAND_SEEK_FORWARD).setDisplayName("Forward $fwd seconds").setSlots(CommandButton.SLOT_FORWARD).build(),
+            ),
+        )
     }
 
     /** Skip silence and the volume boost follow the settings; checked every few seconds and when playback starts. */
