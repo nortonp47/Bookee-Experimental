@@ -55,7 +55,7 @@ class PlaybackService : MediaLibraryService() {
     private var pausedAt = 0L
     private var pausedIdx = -1
     private var pausedPos = -1L
-    private var shownSkips = 0 to 0
+    private var shownSkips = Triple(0, 0, 0f)
     private var enhancer: android.media.audiofx.LoudnessEnhancer? = null
     private var enhancerSession = -1
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -214,8 +214,9 @@ class PlaybackService : MediaLibraryService() {
     private fun updateMediaButtons() {
         val back = Store.skipBackSec
         val fwd = Store.skipForwardSec
-        if (shownSkips == back to fwd) return
-        shownSkips = back to fwd
+        val spd = player.playbackParameters.speed
+        if (shownSkips == Triple(back, fwd, spd)) return
+        shownSkips = Triple(back, fwd, spd)
         val backIcon = when (back) {
             5 -> CommandButton.ICON_SKIP_BACK_5
             10 -> CommandButton.ICON_SKIP_BACK_10
@@ -234,6 +235,7 @@ class PlaybackService : MediaLibraryService() {
             ImmutableList.of(
                 CommandButton.Builder(backIcon).setSessionCommand(CMD_BACK).setDisplayName("Back $back seconds").build(),
                 CommandButton.Builder(fwdIcon).setSessionCommand(CMD_FORWARD).setDisplayName("Forward $fwd seconds").build(),
+                CommandButton.Builder(CommandButton.ICON_PLAYBACK_SPEED).setSessionCommand(CMD_SPEED).setDisplayName("Speed ${"%.2f".format(spd).trimEnd('0').trimEnd('.')}x - tap to change").build(),
             ),
         )
     }
@@ -314,7 +316,7 @@ class PlaybackService : MediaLibraryService() {
     /** What Android Auto (and any other media browser) sees: a flat list of audiobooks, newest listening first. */
     private inner class LibraryCallback : MediaLibrarySession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(CMD_BACK).add(CMD_FORWARD).build()
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon().add(CMD_BACK).add(CMD_FORWARD).add(CMD_SPEED).build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
         }
 
@@ -324,6 +326,15 @@ class PlaybackService : MediaLibraryService() {
             when (customCommand.customAction) {
                 ACTION_BACK -> skipBy(-Store.skipBackSec * 1000L)
                 ACTION_FORWARD -> skipBy(Store.skipForwardSec * 1000L)
+                ACTION_SPEED -> {
+                    val steps = floatArrayOf(1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+                    val cur = player.playbackParameters.speed
+                    val next = steps.firstOrNull { it > cur + 0.01f } ?: steps.first()
+                    player.setPlaybackSpeed(next)
+                    Store.speed = next
+                    player.currentMediaItem?.mediaId?.split("|")?.getOrNull(0)?.let { Store.setBookSpeed(it, next) }
+                    updateMediaButtons()
+                }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -456,6 +467,8 @@ class PlaybackService : MediaLibraryService() {
         /** How far to back up when a book is loaded fresh (app was closed): enough to recover the thread. */
         const val REOPEN_REWIND_MS = 30_000L
         const val ACTION_BACK = "com.claybird.driveshelf.SKIP_BACK"
+        const val ACTION_SPEED = "com.claybird.driveshelf.SPEED"
+        val CMD_SPEED = SessionCommand(ACTION_SPEED, android.os.Bundle.EMPTY)
         const val ACTION_FORWARD = "com.claybird.driveshelf.SKIP_FORWARD"
         val CMD_BACK = SessionCommand(ACTION_BACK, android.os.Bundle.EMPTY)
         val CMD_FORWARD = SessionCommand(ACTION_FORWARD, android.os.Bundle.EMPTY)
