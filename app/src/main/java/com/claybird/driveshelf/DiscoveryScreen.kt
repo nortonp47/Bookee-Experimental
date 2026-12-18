@@ -340,7 +340,7 @@ fun DiscoveryScreen(onBack: () -> Unit) {
             }
             // ---- Goodreads want-to-read list ----
             if (st.results.isEmpty() && !st.loading) {
-                val grConnected = Wishlist.userId(prefs) != null
+                val grConnected = Wishlist.listUrl(prefs) != null
                 if (grConnected || Wishlist.items.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
