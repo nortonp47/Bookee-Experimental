@@ -207,6 +207,7 @@ class ZLibraryClient(
     ): JSONObject {
         fun attempt(host: String) = requestJsonAt(host, path, body, authenticated, userId, userKey, query, sendAuth)
         val tried = mutableListOf<String>()
+        val trace = mutableListOf<String>()
         var last: IOException? = null
         fun tryHost(host: String): JSONObject? {
             if (host in tried) return null
@@ -215,6 +216,7 @@ class ZLibraryClient(
                 attempt(host).also { lastWorkingHost = host }
             } catch (e: HostUnusable) {
                 last = e
+                trace += host.removePrefix("https://") + " -> " + (e.message ?: e.javaClass.simpleName) + (e.cause?.let { " [" + it.javaClass.simpleName + "]" } ?: "")
                 null
             }
         }
@@ -232,19 +234,21 @@ class ZLibraryClient(
         val key = userKey ?: prefs.getString("remix_userkey", null)
         val cookies = if (sendAuth && !id.isNullOrBlank() && !key.isNullOrBlank())
             mapOf("remix_userid" to id, "remix_userkey" to key) else emptyMap()
+        val diag = " {tried: " + trace.joinToString(" | ") + "; sign-in cookies " +
+            (if (cookies.isEmpty()) "NOT sent" else "sent") + "; webview host " + domain.removePrefix("https://") + "; path " + path + "}"
         val webReply = try {
             kotlinx.coroutines.runBlocking { ZLibraryWebFetch.fetch(appContext, domain, pathAndQuery, form, cookies) }
         } catch (e: Exception) {
             throw IOException(
                 "Z-Library blocked direct requests (" + tried.joinToString { it.removePrefix("https://") } +
-                    ": " + last?.message + ") and the browser-engine retry failed: " + (e.message ?: e.javaClass.simpleName),
+                    ") and the browser-engine retry failed: " + (e.message ?: e.javaClass.simpleName) + diag,
                 e,
             )
         }
         val json = try { JSONObject(webReply.body) } catch (e: Exception) {
             throw IOException(
                 "Z-Library answered the browser-engine request with HTTP ${webReply.status} and a non-JSON page: " +
-                    webReply.body.take(120).replace(Regex("\\s+"), " ") + " (direct: " + last?.message + ")",
+                    webReply.body.take(300).replace(Regex("\\s+"), " ") + diag,
             )
         }
         if (json.has("success") && !isSuccess(json.opt("success"))) {
