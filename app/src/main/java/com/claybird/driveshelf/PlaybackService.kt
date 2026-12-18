@@ -191,6 +191,10 @@ class PlaybackService : MediaLibraryService() {
         override fun seekBack() = skipBy(-Store.skipBackSec * 1000L)
         override fun seekForward() = skipBy(Store.skipForwardSec * 1000L)
         override fun seekToPrevious() = seekBack()
+
+        // A deliberate play from a controller (the app, notification, lock screen) lifts the post-timer lock.
+        override fun play() { SleepGuard.latched = false; super.play() }
+        override fun setPlayWhenReady(playWhenReady: Boolean) { if (playWhenReady) SleepGuard.latched = false; super.setPlayWhenReady(playWhenReady) }
         override fun seekToNext() = seekForward()
 
         // Pixel's media tile and lock screen only draw previous/next and custom actions. With previous/next hidden,
@@ -344,6 +348,11 @@ class PlaybackService : MediaLibraryService() {
             val ev = if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, android.view.KeyEvent::class.java)
                      else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
             val key = ev?.keyCode ?: return false
+            if (SleepGuard.locked && !player.playWhenReady && (key == android.view.KeyEvent.KEYCODE_MEDIA_PLAY ||
+                    key == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || key == android.view.KeyEvent.KEYCODE_HEADSETHOOK)) {
+                if (ev.action == android.view.KeyEvent.ACTION_DOWN && ev.repeatCount == 0) AppModel.noteBlockedResume()
+                return true
+            }
             val back = key == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS || key == android.view.KeyEvent.KEYCODE_MEDIA_REWIND
             val fwd = key == android.view.KeyEvent.KEYCODE_MEDIA_NEXT || key == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
             if (!back && !fwd) return false

@@ -439,6 +439,8 @@ object AppModel {
         }
         if (minutes != null) sleepLeftMs = minutes * 60_000L
         sleepTickAt = android.os.SystemClock.elapsedRealtime()
+        SleepGuard.armed = sleepKind != SleepKind.OFF
+        if (sleepKind == SleepKind.OFF) SleepGuard.latched = false
         player.value = player.value.copy(sleepLabel = sleepLabel())
         logSleep(
             when (sleepKind) {
@@ -471,6 +473,14 @@ object AppModel {
         }
     }
 
+    /** A headphone play press was ignored because a sleep timer is armed or just stopped playback. */
+    fun noteBlockedResume() {
+        runCatching {
+            val msg = "Ignored a play press from headphones (tap play in the app)"
+            if (Store.sleepNote?.lines()?.lastOrNull { it.isNotBlank() }?.endsWith(msg) != true) logSleep(msg)
+        }
+    }
+
     private fun logSleep(msg: String) {
         val t = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
         val lines = (Store.sleepNote.orEmpty().split('\n').filter { it.isNotBlank() } + "$t  $msg").takeLast(5)
@@ -490,7 +500,9 @@ object AppModel {
         sleepJob?.cancel()
         stopShake()
         sleepKind = SleepKind.OFF
+        SleepGuard.armed = false
         controller?.let { if (pause) it.pause(); it.volume = 1f }
+        if (pause) SleepGuard.latched = true
         player.value = player.value.copy(sleepLabel = null)
     }
 

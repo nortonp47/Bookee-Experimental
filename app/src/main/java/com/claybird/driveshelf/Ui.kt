@@ -1693,6 +1693,8 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                 SettingSwitch("Fade out before the sleep timer stops", "Lowers the volume over the last 15 seconds.", fade) { fade = it; Store.sleepFade = it }
                 var shake by remember { mutableStateOf(Store.sleepShake) }
                 SettingSwitch("Shake to add 10 minutes", "While the sleep timer runs. May not work with the screen off on some phones.", shake) { shake = it; Store.sleepShake = it }
+                var strict by remember { mutableStateOf(Store.sleepStrictResume) }
+                SettingSwitch("After a sleep timer, only the app resumes", "While a timer is set or has stopped playback, earbud and headset play presses are ignored. Tap play on the phone to resume.", strict) { strict = it; Store.sleepStrictResume = it }
                 var nextBook by remember { mutableStateOf(Store.autoNextBook) }
                 SettingSwitch("Play the next book in a stack", "When a book in a stack finishes, the next one you haven't finished starts.", nextBook) { nextBook = it; Store.autoNextBook = it }
                 var silence by remember { mutableStateOf(Store.skipSilence) }
