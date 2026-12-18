@@ -46,6 +46,7 @@ data class PlayerUi(
     val count: Int = 0,
     val speed: Float = 1f,
     val sleepLabel: String? = null,
+    val sleepNote: String? = null,
 )
 
 /** Process-wide state. The player itself lives in PlaybackService; this talks to it via MediaController. */
@@ -95,6 +96,7 @@ object AppModel {
         CrashLog.install(appCtx)
         Store.init(appCtx)
         EbookStore.init(appCtx)
+        player.value = player.value.copy(sleepNote = Store.sleepNote)
         DriveApi.init(appCtx)
         val books = Store.library()
         state.value = UiState(
@@ -169,6 +171,7 @@ object AppModel {
             count = c.mediaItemCount,
             speed = c.playbackParameters.speed,
             sleepLabel = player.value.sleepLabel,
+            sleepNote = player.value.sleepNote,
         )
     }
 
@@ -437,6 +440,14 @@ object AppModel {
         if (minutes != null) sleepLeftMs = minutes * 60_000L
         sleepTickAt = android.os.SystemClock.elapsedRealtime()
         player.value = player.value.copy(sleepLabel = sleepLabel())
+        logSleep(
+            when (sleepKind) {
+                SleepKind.TIMER -> "Timer set: ${minutes} min (counts while playing)"
+                SleepKind.CHAPTER -> "Timer set: end of chapter"
+                SleepKind.FILE -> "Timer set: end of file"
+                SleepKind.OFF -> "Timer turned off"
+            },
+        )
         if (sleepKind == SleepKind.OFF) return
         if (Store.sleepShake) startShake()
         sleepJob = scope.launch {
@@ -460,6 +471,13 @@ object AppModel {
         }
     }
 
+    private fun logSleep(msg: String) {
+        val t = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date())
+        val lines = (Store.sleepNote.orEmpty().split('\n').filter { it.isNotBlank() } + "$t  $msg").takeLast(5)
+        Store.sleepNote = lines.joinToString("\n")
+        player.value = player.value.copy(sleepNote = Store.sleepNote)
+    }
+
     private fun sleepLabel(): String? = when (sleepKind) {
         SleepKind.OFF -> null
         SleepKind.FILE -> "End of file"
@@ -468,6 +486,7 @@ object AppModel {
     }
 
     private fun finishSleep(pause: Boolean) {
+        if (pause) controller?.let { logSleep("Stopped playback at ${fmt(it.currentPosition.coerceAtLeast(0L))}" + (if (it.mediaItemCount > 1) " (part ${it.currentMediaItemIndex + 1})" else "")) }
         sleepJob?.cancel()
         stopShake()
         sleepKind = SleepKind.OFF
@@ -496,6 +515,10 @@ object AppModel {
     /** Shake while the timer runs: ten more minutes. */
     private fun extendSleep() {
         if (sleepKind == SleepKind.OFF) return
+        // Only a shake in the last minute counts: that is when you actually want more time. A bump any earlier is ignored.
+        val rem = controller?.let { sleepRemainingMs(it) } ?: return
+        if (rem > 60_000L) return
+        logSleep("Extended +10 min (shake)")
         sleepLeftMs = (if (sleepKind == SleepKind.TIMER) sleepLeftMs.coerceAtLeast(0L) else 0L) + 10 * 60_000L
         sleepTickAt = android.os.SystemClock.elapsedRealtime()
         sleepKind = SleepKind.TIMER
