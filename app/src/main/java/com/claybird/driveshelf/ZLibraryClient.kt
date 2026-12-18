@@ -78,15 +78,15 @@ class ZLibraryClient(
 
     suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         check(isLoggedIn) { "Connect your Z-Library account in Settings first." }
-        // Search is a public endpoint: the query rides in the URL and no account headers are sent,
-        // which is the shape the API's DiamWall guard lets through.
+        // Search used to go out without account headers on the theory that the guard prefers that. It still got
+        // walled/429'd, so it now sends the signed-in session like the website does.
         val body = FormBody.Builder()
             .add("page", query.page.toString())
             .add("limit", query.pageSize.toString())
             .build()
         val root = requestJson(
             "/eapi/book/search", body,
-            authenticated = false, sendAuth = false,
+            authenticated = false, sendAuth = true,
             query = mapOf("message" to query.text),
         )
         val books = root.optJSONArray("books") ?: root.optJSONObject("data")?.optJSONArray("books")
