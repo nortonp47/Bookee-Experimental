@@ -1522,6 +1522,10 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
     var zBusy by remember { mutableStateOf(false) }
     var zMessage by remember { mutableStateOf<String?>(null) }
     var showAbbLogin by remember { mutableStateOf(false) }
+    var showGrLogin by remember { mutableStateOf(false) }
+    var grUser by remember { mutableStateOf(Wishlist.userId(discoveryPrefs)) }
+    var grMsg by remember { mutableStateOf<String?>(null) }
+    var grWebView by remember { mutableStateOf<WebView?>(null) }
     var abbUser by remember { mutableStateOf("") }
     var abbPass by remember { mutableStateOf("") }
     var abbBusy by remember { mutableStateOf(false) }
@@ -1614,6 +1618,13 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) { Text("AudiobookBay"); Text("Main site account", style = MaterialTheme.typography.bodySmall) }
                     TextButton(onClick = { showAbbLogin = true }) { Text("Sign in") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Goodreads")
+                        Text(if (grUser != null) "Connected: your to-read shelf shows in Discover" else "Not connected", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { grMsg = null; showGrLogin = true }) { Text(if (grUser != null) "Account" else "Sign in") }
                 }
                 OutlinedTextField(value = zLibraryHost, onValueChange = { zLibraryHost = it; zLibraryDomainError = null }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("Z-Library domain") }, supportingText = { Text(zLibraryDomainError ?: "Main domains: z-lib.sk, z-library.sk, z-library.im, z-lib.fm. A personal domain from your account page also works.") }, isError = zLibraryDomainError != null)
                 OutlinedTextField(value = abbHost, onValueChange = { abbHost = it; discoveryPrefs.edit().putString("abb_hostname", it).apply() }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("AudiobookBay website") })
@@ -1827,6 +1838,50 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                 }
             }) { Text("I'm signed in") } },
             dismissButton = { TextButton(onClick = { showZWebLogin = false }, enabled = !zWebBusy) { Text("Cancel") } })
+    }
+    if (showGrLogin) {
+        AlertDialog(onDismissRequest = { showGrLogin = false }, title = { Text("Goodreads") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (grUser != null) {
+                    Text("Connected. Discover shows your \"to-read\" shelf and refreshes it from Goodreads every few hours.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = { Wishlist.forget(discoveryPrefs); grUser = null; grMsg = "Disconnected and signed out of Goodreads in Bookee." }) { Text("Disconnect Goodreads") }
+                } else {
+                    Text("Sign in on the page below, then tap \"I'm signed in\".", style = MaterialTheme.typography.bodySmall)
+                    AndroidView(factory = { ctx -> WebView(ctx).apply {
+                        settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                        settings.userAgentString = ZLibraryWebFetch.DESKTOP_UA
+                        settings.useWideViewPort = true; settings.loadWithOverviewMode = true
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webViewClient = HttpsUpgradeWebViewClient()
+                        loadUrl("https://www.goodreads.com/user/sign_in")
+                        grWebView = this
+                    } }, modifier = Modifier.fillMaxWidth().height(420.dp))
+                }
+                grMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            } },
+            confirmButton = {
+                if (grUser == null) TextButton(onClick = {
+                    val wv = grWebView
+                    val idRegex = Regex("/(?:user/show|review/list)/(\\d+)")
+                    fun finishWith(id: String) {
+                        Wishlist.setUser(discoveryPrefs, id); grUser = id; grMsg = null
+                        CookieManager.getInstance().flush()
+                        settingsScope.launch { Wishlist.sync(context.applicationContext, discoveryPrefs) }
+                    }
+                    val fromUrl = wv?.url?.let { idRegex.find(it)?.groupValues?.get(1) }
+                    if (fromUrl != null) finishWith(fromUrl)
+                    else wv?.evaluateJavascript("(function(){var a=document.querySelector('a[href*=\"/user/show/\"]');return a?a.getAttribute('href'):'';})()") { raw ->
+                        val id = idRegex.find(raw.orEmpty())?.groupValues?.get(1)
+                        if (id != null) finishWith(id)
+                        else {
+                            grMsg = "Couldn't find your Goodreads account yet. Finish signing in until you see Goodreads' home page, then tap again."
+                            wv.loadUrl("https://www.goodreads.com/review/list?shelf=to-read")
+                        }
+                    }
+                }) { Text("I'm signed in") } else TextButton(onClick = { showGrLogin = false }) { Text("Done") }
+            },
+            dismissButton = { if (grUser == null) TextButton(onClick = { showGrLogin = false }) { Text("Cancel") } })
     }
     if (showAbbLogin) {
         AlertDialog(onDismissRequest = { showAbbLogin = false }, title = { Text("AudiobookBay sign-in") },

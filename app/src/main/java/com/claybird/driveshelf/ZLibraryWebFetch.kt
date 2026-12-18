@@ -26,6 +26,8 @@ import java.io.IOException
 object ZLibraryWebFetch {
     data class Reply(val status: Int, val body: String)
 
+    const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+
     suspend fun fetch(
         context: Context,
         host: String,
@@ -136,12 +138,13 @@ object ZLibraryWebFetch {
         }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private suspend fun runOnPage(
+    internal suspend fun runOnPage(
         context: Context,
         host: String,
         loadUrl: String,
         script: String,
         cookies: Map<String, String>,
+        desktop: Boolean = false,
         accept: (String) -> Boolean,
     ): Reply = withContext(Dispatchers.Main) {
         withTimeout(60_000) {
@@ -187,6 +190,11 @@ object ZLibraryWebFetch {
 
                 webView.settings.javaScriptEnabled = true
                 webView.settings.domStorageEnabled = true
+                if (desktop) {
+                    webView.settings.userAgentString = DESKTOP_UA
+                    webView.settings.useWideViewPort = true
+                    webView.settings.loadWithOverviewMode = true
+                }
                 webView.addJavascriptInterface(bridge, "ZB")
                 val cm = CookieManager.getInstance()
                 cm.setAcceptCookie(true)

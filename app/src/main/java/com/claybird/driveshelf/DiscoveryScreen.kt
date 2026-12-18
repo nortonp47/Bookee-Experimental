@@ -163,6 +163,8 @@ fun DiscoveryScreen(onBack: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("discovery_providers", Context.MODE_PRIVATE) }
     val st = DiscoveryState
     st.loadHistory(prefs)
+    Wishlist.load(prefs)
+    LaunchedEffect(Unit) { Wishlist.syncIfStale(context.applicationContext, prefs) }
 
     val zLibraryDomain = ZLibraryClient.savedDomain(prefs.getString("z_library_domain", null))
     val zLibrary = remember(zLibraryDomain) { ZLibraryClient(context.applicationContext, zLibraryDomain) }
@@ -336,6 +338,30 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                     )
                 }
             }
+            // ---- Goodreads want-to-read list ----
+            if (st.results.isEmpty() && !st.loading) {
+                val grConnected = Wishlist.userId(prefs) != null
+                if (grConnected || Wishlist.items.isNotEmpty()) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Want to read (${Wishlist.items.size})", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            if (Wishlist.syncing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            else TextButton(onClick = { scope.launch { Wishlist.sync(context.applicationContext, prefs) } }) { Text("Refresh") }
+                        }
+                    }
+                    Wishlist.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
+                    items(Wishlist.items, key = { "w_" + it.title + "|" + it.author }) { w ->
+                        ListItem(
+                            modifier = Modifier.clickable { st.query = (w.shortTitle + " " + w.author).trim(); runSearch() },
+                            leadingContent = { Icon(Icons.Filled.Search, null) },
+                            headlineContent = { Text(w.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            supportingContent = { if (w.author.isNotBlank()) Text(w.author, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
+                } else {
+                    item { Text("Connect Goodreads in Settings > Accounts to see your want-to-read list here.", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
             if (st.searched && !st.loading && st.results.isEmpty() && st.error == null) {
                 item { Text("No results found. Try a different search or turn on more catalogs.", style = MaterialTheme.typography.bodyMedium) }
             }
@@ -354,7 +380,12 @@ fun DiscoveryScreen(onBack: () -> Unit) {
                 }
             }
             items(shownResults, key = { it.id }) { item ->
-                ResultCard(item, zLibrary, torznab, prefs, scope)
+                Column {
+                    if (Wishlist.matches(item.title)) {
+                        Text("On your want-to-read list", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    ResultCard(item, zLibrary, torznab, prefs, scope)
+                }
             }
         }
     }
