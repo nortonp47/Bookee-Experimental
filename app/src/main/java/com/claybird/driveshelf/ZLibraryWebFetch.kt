@@ -43,6 +43,12 @@ object ZLibraryWebFetch {
                 append("o.method='POST';o.headers['Content-Type']='application/x-www-form-urlencoded';")
                 append("o.body=").append(JSONObject.quote(encoded)).append(";")
             }
+            val uid = cookies["remix_userid"]
+            val ukey = cookies["remix_userkey"]
+            if (!uid.isNullOrBlank() && !ukey.isNullOrBlank()) {
+                append("o.headers['remix-userid']=").append(JSONObject.quote(uid)).append(";")
+                append("o.headers['remix-userkey']=").append(JSONObject.quote(ukey)).append(";")
+            }
             append("fetch(").append(JSONObject.quote(url)).append(",o)")
             append(".then(function(r){return r.text().then(function(t){ZB.done(r.status,t);});})")
             append(".catch(function(e){ZB.done(0,String(e));});})();")
@@ -128,7 +134,7 @@ object ZLibraryWebFetch {
                         handler.post {
                             inFlight = false
                             last = Reply(status, body)
-                            if (accept(body)) {
+                            if (accept(body) || status == 429) {
                                 finish(Result.success(last))
                             } else if (++attempts < 4) {
                                 // A challenge page may still be resolving and reloading; try again shortly.
