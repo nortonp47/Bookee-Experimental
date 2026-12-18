@@ -64,12 +64,27 @@ object ZLibraryWebFetch {
         val script = """
             (function(){try{var out=[],seen={};
             function txt(e,s){var x=e.querySelector(s);return x?x.textContent.trim():'';}
-            document.querySelectorAll('z-bookcard').forEach(function(c){
-              var m=(c.getAttribute('href')||'').match(/\/book\/(\d+)\/([^\/?#]+)/);
-              if(!m||seen[m[1]])return; seen[m[1]]=1;
+            function bookLink(c){
+              var h=c.getAttribute('href');
+              if(!h||h.indexOf('/book/')<0){var a=c.querySelector('a[href*="/book/"]');h=a?a.getAttribute('href'):'';}
+              return (h||'').match(/\/book\/(\d+)\/([^\/?#]+)/);}
+            var cards=document.querySelectorAll('z-bookcard');
+            if(!cards.length){cards=document.querySelectorAll('.book-item, .resItemBox, article, [class*=bookcard]');}
+            cards.forEach(function(c){
+              var m=bookLink(c);
+              if(!m||seen[m[1]])return;
+              var all=(c.innerText||c.textContent||'');
+              var ext=c.getAttribute('extension')||'';
+              var year=c.getAttribute('year')||'';
+              var lang=c.getAttribute('language')||'';
+              if(!ext){var f=all.match(/\b([A-Za-z0-9]{2,5}),\s*[\d.]+\s*(?:KB|MB|GB)/i);if(f)ext=f[1];}
+              if(!lang||!year){var l=all.match(/\b([A-Z][a-z]+(?: [A-Za-z]+)?),\s*((?:19|20)\d\d)\b/);if(l){if(!lang)lang=l[1];if(!year)year=l[2];}}
+              var title=txt(c,'[slot=title]')||txt(c,'h3')||txt(c,'a[href*="/book/"]');
+              if(!title)return;
+              seen[m[1]]=1;
               var img=c.querySelector('img');
-              out.push({id:m[1],hash:m[2],title:txt(c,'[slot=title]'),author:txt(c,'[slot=author]'),
-                ext:c.getAttribute('extension')||'',year:c.getAttribute('year')||'',lang:c.getAttribute('language')||'',
+              out.push({id:m[1],hash:m[2],title:title,author:txt(c,'[slot=author]')||txt(c,'a[href*="/author/"]'),
+                ext:ext,year:year,lang:lang,
                 cover:img?(img.getAttribute('data-src')||img.getAttribute('src')||''):''});});
             if(!out.length){document.querySelectorAll('a[href*="/book/"]').forEach(function(a){
               var m=(a.getAttribute('href')||'').match(/\/book\/(\d+)\/([^\/?#]+)/);
