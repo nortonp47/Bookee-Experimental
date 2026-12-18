@@ -82,7 +82,9 @@ object AppModel {
     private var sleepJob: Job? = null
     private enum class SleepKind { OFF, TIMER, FILE, CHAPTER }
     private var sleepKind = SleepKind.OFF
-    private var sleepDeadline = 0L
+    /** Listening time left on a minutes timer. It only counts down while audio is actually playing. */
+    private var sleepLeftMs = 0L
+    private var sleepTickAt = 0L
     private var shakeListener: SensorEventListener? = null
     private var started = false
 
@@ -115,7 +117,11 @@ object AppModel {
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refreshPlayer()
                 override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_ENDED) playNextInStack()
+                    if (state == Player.STATE_ENDED) {
+                        // An "end of file / chapter" timer that is still armed means: stop here, don't start the next book.
+                        if (sleepKind == SleepKind.FILE || sleepKind == SleepKind.CHAPTER) { finishSleep(pause = true); refreshPlayer() }
+                        else playNextInStack()
+                    }
                 }
                 override fun onPositionDiscontinuity(
                     oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int,
@@ -428,7 +434,8 @@ object AppModel {
             atEndOfFile -> SleepKind.FILE
             else -> SleepKind.OFF
         }
-        if (minutes != null) sleepDeadline = System.currentTimeMillis() + minutes * 60_000L
+        if (minutes != null) sleepLeftMs = minutes * 60_000L
+        sleepTickAt = android.os.SystemClock.elapsedRealtime()
         player.value = player.value.copy(sleepLabel = sleepLabel())
         if (sleepKind == SleepKind.OFF) return
         if (Store.sleepShake) startShake()
@@ -436,6 +443,9 @@ object AppModel {
             while (true) {
                 delay(250)
                 val c = controller ?: continue
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (c.isPlaying) sleepLeftMs -= (now - sleepTickAt)
+                sleepTickAt = now
                 val remaining = sleepRemainingMs(c) ?: continue
                 val label = sleepLabel()
                 if (player.value.sleepLabel != label) player.value = player.value.copy(sleepLabel = label)
@@ -454,7 +464,7 @@ object AppModel {
         SleepKind.OFF -> null
         SleepKind.FILE -> "End of file"
         SleepKind.CHAPTER -> "End of chapter"
-        SleepKind.TIMER -> "${((sleepDeadline - System.currentTimeMillis()).coerceAtLeast(0L) + 59_999L) / 60_000L} min"
+        SleepKind.TIMER -> "${(sleepLeftMs.coerceAtLeast(0L) + 59_999L) / 60_000L} min"
     }
 
     private fun finishSleep(pause: Boolean) {
@@ -470,7 +480,7 @@ object AppModel {
         val speed = c.playbackParameters.speed.coerceAtLeast(0.1f)
         return when (sleepKind) {
             SleepKind.OFF -> null
-            SleepKind.TIMER -> sleepDeadline - System.currentTimeMillis()
+            SleepKind.TIMER -> sleepLeftMs
             SleepKind.FILE -> c.duration.takeIf { it > 0 }?.let { ((it - c.currentPosition) / speed).toLong() }
             SleepKind.CHAPTER -> {
                 val dur = c.duration.takeIf { it > 0 } ?: return null
@@ -486,7 +496,8 @@ object AppModel {
     /** Shake while the timer runs: ten more minutes. */
     private fun extendSleep() {
         if (sleepKind == SleepKind.OFF) return
-        sleepDeadline = (if (sleepKind == SleepKind.TIMER) sleepDeadline else System.currentTimeMillis()) + 10 * 60_000L
+        sleepLeftMs = (if (sleepKind == SleepKind.TIMER) sleepLeftMs.coerceAtLeast(0L) else 0L) + 10 * 60_000L
+        sleepTickAt = android.os.SystemClock.elapsedRealtime()
         sleepKind = SleepKind.TIMER
         controller?.volume = 1f
         player.value = player.value.copy(sleepLabel = sleepLabel())
