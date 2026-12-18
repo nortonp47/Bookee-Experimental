@@ -257,6 +257,11 @@ object Store {
         get() = sp.getBoolean("sleep_fade", true)
         set(v) { sp.edit().putBoolean("sleep_fade", v).apply() }
 
+    /** With a sleep timer armed or just finished, only a tap on the phone starts playback again (not an earbud press). */
+    var sleepStrictResume: Boolean
+        get() = sp.getBoolean("sleep_strict_resume", true)
+        set(v) { sp.edit().putBoolean("sleep_strict_resume", v).apply() }
+
     /** The last few sleep timer events (set, extended, stopped playback), newest last, so you can tell what happened overnight. */
     var sleepNote: String?
         get() = sp.getString("sleep_note", null)
