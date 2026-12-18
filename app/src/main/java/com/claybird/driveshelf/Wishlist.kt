@@ -24,11 +24,12 @@ object Wishlist {
     private var loaded = false
     private const val STALE_MS = 6 * 60 * 60 * 1000L
 
-    fun userId(prefs: SharedPreferences): String? = prefs.getString("goodreads_user", null)?.takeIf { it.isNotBlank() }
-    fun setUser(prefs: SharedPreferences, id: String) { prefs.edit().putString("goodreads_user", id).apply() }
+    /** The address of the page you picked as "my list" (a Goodreads shelf, or any page that lists books). */
+    fun listUrl(prefs: SharedPreferences): String? = prefs.getString("goodreads_list_url", null)?.takeIf { it.isNotBlank() }
+    fun setList(prefs: SharedPreferences, url: String) { prefs.edit().putString("goodreads_list_url", url).apply() }
 
     fun forget(prefs: SharedPreferences) {
-        prefs.edit().remove("goodreads_user").remove("wishlist").remove("wishlist_synced").apply()
+        prefs.edit().remove("goodreads_list_url").remove("wishlist").remove("wishlist_synced").apply()
         items = emptyList(); message = null
         runCatching { android.webkit.CookieManager.getInstance().removeAllCookies(null) }
     }
@@ -53,53 +54,70 @@ object Wishlist {
 
     suspend fun syncIfStale(context: Context, prefs: SharedPreferences) {
         load(prefs)
-        if (userId(prefs) == null) return
+        if (listUrl(prefs) == null) return
         if (System.currentTimeMillis() - prefs.getLong("wishlist_synced", 0L) < STALE_MS) return
         sync(context, prefs)
     }
 
     suspend fun sync(context: Context, prefs: SharedPreferences) {
-        val id = userId(prefs) ?: return
+        var url = listUrl(prefs) ?: return
         if (syncing) return
         syncing = true
         message = null
         try {
             val all = mutableListOf<WishItem>()
+            val visited = mutableSetOf<String>()
             var page = 1
-            while (page <= 30) {
-                val url = "https://www.goodreads.com/review/list/$id?shelf=to-read&view=table&per_page=100&sort=date_added&order=d&page=$page"
-                val reply = ZLibraryWebFetch.runOnPage(context, "https://www.goodreads.com", url, SHELF_SCRIPT, emptyMap(), desktop = true) {
+            while (page <= 30 && visited.add(url)) {
+                val reply = ZLibraryWebFetch.runOnPage(context, hostOf(url), url, HIDDEN_SCRIPT, emptyMap(), desktop = true) {
                     it.trimStart().startsWith("{")
                 }
                 val body = reply.body.trim()
-                if (!body.startsWith("{")) { message = "Couldn't read your Goodreads shelf: " + body.take(100); return }
+                if (!body.startsWith("{")) { message = "Couldn't read your list page: " + body.take(100); return }
                 val json = JSONObject(body)
                 if (json.optString("url").contains("sign_in") || json.optString("url").contains("/ap/signin")) {
                     message = "Goodreads signed you out. Sign in again under Settings > Accounts."
                     return
                 }
-                val rows = json.optJSONArray("rows") ?: JSONArray()
-                for (i in 0 until rows.length()) {
-                    val o = rows.getJSONObject(i)
-                    val title = o.optString("t").replace(Regex("\\s*\\([^)]*#\\d+[^)]*\\)\\s*$"), "").trim()
-                    if (title.isBlank()) continue
-                    all += WishItem(title, flipAuthor(o.optString("a")), o.optString("c").takeIf { it.startsWith("http") })
-                }
-                if (!json.optBoolean("next", false) || rows.length() == 0) break
+                all += parseRows(json)
+                val next = json.optString("next")
+                if (next.isBlank()) break
+                url = next
                 page++
             }
             if (all.isEmpty() && items.isNotEmpty()) {
-                message = "Goodreads returned no books this time, so your last list was kept."
+                message = "The list page returned no books this time, so your last list was kept."
                 return
             }
             items = all.distinctBy { it.title.lowercase() + "|" + it.author.lowercase() }
             save(prefs, items)
-            if (items.isEmpty()) message = "Your Goodreads \"to-read\" shelf looks empty."
+            if (items.isEmpty()) message = "No books found on the page you picked."
         } catch (e: Exception) {
-            message = "Couldn't read your Goodreads shelf: " + (e.message ?: e.javaClass.simpleName)
+            message = "Couldn't read your list page: " + (e.message ?: e.javaClass.simpleName)
         } finally {
             syncing = false
         }
+    }
+
+    private fun hostOf(url: String): String = runCatching { java.net.URI(url).let { it.scheme + "://" + it.host } }.getOrDefault("https://www.goodreads.com")
+
+    fun parseRows(json: JSONObject): List<WishItem> {
+        val rows = json.optJSONArray("rows") ?: return emptyList()
+        return (0 until rows.length()).mapNotNull { i ->
+            val o = rows.optJSONObject(i) ?: return@mapNotNull null
+            val title = o.optString("t").replace(Regex("\\s*\\([^)]*#\\d+[^)]*\\)\\s*$"), "").trim()
+            if (title.isBlank()) null else WishItem(title, flipAuthor(o.optString("a")), o.optString("c").takeIf { it.startsWith("http") })
+        }
+    }
+
+    /** Applies the books found on the page you are looking at right now (used by the "Use this page" button). */
+    fun adoptNow(prefs: SharedPreferences, json: JSONObject, pageUrl: String): Int {
+        val found = parseRows(json).distinctBy { it.title.lowercase() + "|" + it.author.lowercase() }
+        if (found.isEmpty()) return 0
+        setList(prefs, pageUrl)
+        items = found
+        save(prefs, found)
+        return found.size
     }
 
     /** "Dinniman, Matt" -> "Matt Dinniman". */
@@ -118,15 +136,33 @@ object Wishlist {
         return items.any { val k = norm(it.shortTitle); k.length >= 5 && r.contains(k) }
     }
 
-    private val SHELF_SCRIPT = """
-        (function(){try{var rows=[];
-        document.querySelectorAll('tr.bookalike').forEach(function(tr){
-          var ta=tr.querySelector('td.field.title a');
-          var title=ta?(ta.getAttribute('title')||ta.textContent).trim():'';
-          var au=tr.querySelector('td.field.author a');
-          var img=tr.querySelector('td.field.cover img');
-          if(title)rows.push({t:title,a:au?au.textContent.trim():'',c:img?(img.getAttribute('src')||''):''});});
-        ZB.done(200,JSON.stringify({rows:rows,next:!!document.querySelector('a.next_page'),url:location.href}));
-        }catch(e){ZB.done(0,String(e));}})();
-    """.trimIndent()
+    /**
+     * Reads whatever book list is on the current page: every link to a Goodreads book page, with the author link
+     * found in the same row/card and the next-page link. Written as an expression so it can run both in the
+     * visible sign-in page and in the hidden one.
+     */
+    const val EXTRACT_EXPR = """(function(){
+        var best={},order=[];
+        document.querySelectorAll('a[href*="/book/show/"]').forEach(function(a){
+          var m=(a.getAttribute('href')||'').match(/\/book\/show\/(\d+)/); if(!m)return;
+          var t=((a.getAttribute('title')||'')+'').trim(); var x=(a.textContent||'').replace(/\s+/g,' ').trim();
+          if(x.length>t.length)t=x; if(t.length<2||t.length>250)return;
+          if(!best[m[1]]){best[m[1]]={t:t,el:a};order.push(m[1]);} else if(t.length>best[m[1]].t.length){best[m[1]].t=t;}
+        });
+        var rows=[];
+        order.forEach(function(id){
+          var c=best[id].el,author='',img='';
+          for(var i=0;i<8;i++){c=c.parentElement; if(!c)break;
+            var ids={}; c.querySelectorAll('a[href*="/book/show/"]').forEach(function(y){var mm=(y.getAttribute('href')||'').match(/\/book\/show\/(\d+)/); if(mm)ids[mm[1]]=1;});
+            if(Object.keys(ids).length>1)break;
+            var au=c.querySelector('a[href*="/author/show/"]');
+            if(au){author=au.textContent.trim(); var im=c.querySelector('img'); img=im?(im.getAttribute('src')||''):''; break;}
+          }
+          rows.push({t:best[id].t,a:author,c:img});
+        });
+        var n=document.querySelector('a.next_page, a[rel=next]');
+        return JSON.stringify({rows:rows,next:n?n.href:'',url:location.href});
+      })()"""
+
+    private val HIDDEN_SCRIPT = "(function(){try{ZB.done(200," + EXTRACT_EXPR + ");}catch(e){ZB.done(0,String(e));}})();"
 }

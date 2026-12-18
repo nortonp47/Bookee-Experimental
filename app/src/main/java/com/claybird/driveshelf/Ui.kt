@@ -1523,7 +1523,7 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
     var zMessage by remember { mutableStateOf<String?>(null) }
     var showAbbLogin by remember { mutableStateOf(false) }
     var showGrLogin by remember { mutableStateOf(false) }
-    var grUser by remember { mutableStateOf(Wishlist.userId(discoveryPrefs)) }
+    var grUser by remember { mutableStateOf(Wishlist.listUrl(discoveryPrefs)) }
     var grMsg by remember { mutableStateOf<String?>(null) }
     var grWebView by remember { mutableStateOf<WebView?>(null) }
     var abbUser by remember { mutableStateOf("") }
@@ -1842,46 +1842,42 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
     if (showGrLogin) {
         AlertDialog(onDismissRequest = { showGrLogin = false }, title = { Text("Goodreads") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (grUser != null) {
-                    Text("Connected. Discover shows your \"to-read\" shelf and refreshes it from Goodreads every few hours.", style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { Wishlist.forget(discoveryPrefs); grUser = null; grMsg = "Disconnected and signed out of Goodreads in Bookee." }) { Text("Disconnect Goodreads") }
-                } else {
-                    Text("Sign in on the page below, then tap \"I'm signed in\".", style = MaterialTheme.typography.bodySmall)
-                    AndroidView(factory = { ctx -> WebView(ctx).apply {
-                        settings.javaScriptEnabled = true; settings.domStorageEnabled = true
-                        settings.userAgentString = ZLibraryWebFetch.DESKTOP_UA
-                        settings.useWideViewPort = true; settings.loadWithOverviewMode = true
-                        CookieManager.getInstance().setAcceptCookie(true)
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        webViewClient = HttpsUpgradeWebViewClient()
-                        loadUrl("https://www.goodreads.com/user/sign_in")
-                        grWebView = this
-                    } }, modifier = Modifier.fillMaxWidth().height(420.dp))
-                }
+                Text(
+                    if (grUser != null) "Your list is set. To change it, open a different page below and tap \"Use this page as my list\"."
+                    else "1) Sign in to Goodreads below. 2) Open the page with the books you want (for example My Books > Want to Read). 3) Tap \"Use this page as my list\". Bookee remembers the page and re-reads it later, so new books you add show up.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                AndroidView(factory = { ctx -> WebView(ctx).apply {
+                    settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                    settings.userAgentString = ZLibraryWebFetch.DESKTOP_UA
+                    settings.useWideViewPort = true; settings.loadWithOverviewMode = true
+                    CookieManager.getInstance().setAcceptCookie(true)
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webViewClient = HttpsUpgradeWebViewClient()
+                    loadUrl(grUser ?: "https://www.goodreads.com/user/sign_in")
+                    grWebView = this
+                } }, modifier = Modifier.fillMaxWidth().height(380.dp))
                 grMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (grUser != null) TextButton(onClick = { Wishlist.forget(discoveryPrefs); grUser = null; grMsg = "Disconnected, and signed out of Goodreads in Bookee." }) { Text("Disconnect Goodreads") }
             } },
             confirmButton = {
-                if (grUser == null) TextButton(onClick = {
+                TextButton(onClick = {
                     val wv = grWebView
-                    val idRegex = Regex("/(?:user/show|review/list)/(\\d+)")
-                    fun finishWith(id: String) {
-                        Wishlist.setUser(discoveryPrefs, id); grUser = id; grMsg = null
-                        CookieManager.getInstance().flush()
-                        settingsScope.launch { Wishlist.sync(context.applicationContext, discoveryPrefs) }
-                    }
-                    val fromUrl = wv?.url?.let { idRegex.find(it)?.groupValues?.get(1) }
-                    if (fromUrl != null) finishWith(fromUrl)
-                    else wv?.evaluateJavascript("(function(){var a=document.querySelector('a[href*=\"/user/show/\"]');return a?a.getAttribute('href'):'';})()") { raw ->
-                        val id = idRegex.find(raw.orEmpty())?.groupValues?.get(1)
-                        if (id != null) finishWith(id)
+                    val pageUrl = wv?.url.orEmpty()
+                    if (wv == null || !pageUrl.startsWith("http")) { grMsg = "Open a page first." }
+                    else wv.evaluateJavascript(Wishlist.EXTRACT_EXPR) { raw ->
+                        val text = runCatching { org.json.JSONTokener(raw).nextValue() as? String }.getOrNull()
+                        val n = runCatching { Wishlist.adoptNow(discoveryPrefs, org.json.JSONObject(text.orEmpty()), pageUrl) }.getOrDefault(0)
+                        if (n == 0) grMsg = "I didn't find any books on this page. Open your shelf (for example My Books > Want to Read) and try again."
                         else {
-                            grMsg = "Couldn't find your Goodreads account yet. Finish signing in until you see Goodreads' home page, then tap again."
-                            wv.loadUrl("https://www.goodreads.com/review/list?shelf=to-read")
+                            grUser = pageUrl; grMsg = "Found $n books on this page. Saved. Bookee will also follow the page's \"next\" links to get the rest."
+                            CookieManager.getInstance().flush()
+                            settingsScope.launch { Wishlist.sync(context.applicationContext, discoveryPrefs) }
                         }
                     }
-                }) { Text("I'm signed in") } else TextButton(onClick = { showGrLogin = false }) { Text("Done") }
+                }) { Text("Use this page as my list") }
             },
-            dismissButton = { if (grUser == null) TextButton(onClick = { showGrLogin = false }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { showGrLogin = false }) { Text("Close") } })
     }
     if (showAbbLogin) {
         AlertDialog(onDismissRequest = { showAbbLogin = false }, title = { Text("AudiobookBay sign-in") },
