@@ -257,7 +257,12 @@ object Store {
         get() = sp.getBoolean("sleep_fade", true)
         set(v) { sp.edit().putBoolean("sleep_fade", v).apply() }
 
-    /** Shaking the phone while the sleep timer runs adds ten minutes. */
+    /** The last few sleep timer events (set, extended, stopped playback), newest last, so you can tell what happened overnight. */
+    var sleepNote: String?
+        get() = sp.getString("sleep_note", null)
+        set(v) { sp.edit().putString("sleep_note", v).apply() }
+
+    /** Shaking the phone while the sleep timer is about to stop playback adds ten minutes. */
     var sleepShake: Boolean
         get() = sp.getBoolean("sleep_shake", true)
         set(v) { sp.edit().putBoolean("sleep_shake", v).apply() }

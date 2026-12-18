@@ -2165,6 +2165,9 @@ private fun PlayerContent(onBack: () -> Unit, art: Bitmap?, onReadAlong: (Ebook)
                         DropdownMenuItem(text = { Text("End of this chapter") }, onClick = { AppModel.setSleep(null, atEndOfChapter = true); sleepMenu = false })
                         DropdownMenuItem(text = { Text("End of this file") }, onClick = { AppModel.setSleep(null, atEndOfFile = true); sleepMenu = false })
                         DropdownMenuItem(text = { Text("Off") }, onClick = { AppModel.setSleep(null); sleepMenu = false })
+                        p.sleepNote?.let { note ->
+                            Text("Recent:\n$note", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                        }
                     }
                 }
                 IconButton(onClick = { AppModel.addBookmark() }, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.BookmarkAdd, "Add bookmark", Modifier.size(28.dp)) }
