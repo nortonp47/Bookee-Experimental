@@ -230,8 +230,9 @@ class ZLibraryClient(
             "?" + query.entries.joinToString("&") {
                 java.net.URLEncoder.encode(it.key, "UTF-8") + "=" + java.net.URLEncoder.encode(it.value, "UTF-8")
             }
-        val id = userId ?: prefs.getString("remix_userid", null)
-        val key = userKey ?: prefs.getString("remix_userkey", null)
+        // If the sign-in only lives in the in-app browser (never saved with "I'm signed in"), use it from there.
+        val id = userId ?: prefs.getString("remix_userid", null)?.takeIf { it.isNotBlank() } ?: webCookie("remix_userid")
+        val key = userKey ?: prefs.getString("remix_userkey", null)?.takeIf { it.isNotBlank() } ?: webCookie("remix_userkey")
         val cookies = if (sendAuth && !id.isNullOrBlank() && !key.isNullOrBlank())
             mapOf("remix_userid" to id, "remix_userkey" to key) else emptyMap()
         val diag = " {tried: " + trace.joinToString(" | ") + "; sign-in cookies " +
@@ -257,6 +258,11 @@ class ZLibraryClient(
         }
         return json
     }
+
+    private fun webCookie(name: String): String? = runCatching {
+        android.webkit.CookieManager.getInstance().getCookie(domain)?.split(";")
+            ?.map { it.trim() }?.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")?.takeIf { it.isNotBlank() }
+    }.getOrNull()
 
     /** Domains the API advertises as serving content directly (not redirectors). Best effort. */
     private fun discoverHosts(): List<String> = try {
