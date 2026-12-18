@@ -67,7 +67,7 @@ object ZLibraryWebFetch {
             function bookLink(c){
               var h=c.getAttribute('href');
               if(!h||h.indexOf('/book/')<0){var a=c.querySelector('a[href*="/book/"]');h=a?a.getAttribute('href'):'';}
-              return (h||'').match(/\/book\/(\d+)\/([^\/?#]+)/);}
+              return (h||'').match(/\/book\/([A-Za-z0-9]+)\/([^\/?#]+)/);}
             var cards=document.querySelectorAll('z-bookcard');
             if(!cards.length){cards=document.querySelectorAll('.book-item, .resItemBox, article, [class*=bookcard]');}
             cards.forEach(function(c){
@@ -87,7 +87,7 @@ object ZLibraryWebFetch {
                 ext:ext,year:year,lang:lang,
                 cover:img?(img.getAttribute('data-src')||img.getAttribute('src')||''):''});});
             if(!out.length){document.querySelectorAll('a[href*="/book/"]').forEach(function(a){
-              var m=(a.getAttribute('href')||'').match(/\/book\/(\d+)\/([^\/?#]+)/);
+              var m=(a.getAttribute('href')||'').match(/\/book\/([A-Za-z0-9]+)\/([^\/?#]+)/);
               var t=a.textContent.trim(); if(!m||seen[m[1]]||!t)return; seen[m[1]]=1;
               out.push({id:m[1],hash:m[2],title:t,author:'',ext:'',year:'',lang:'',cover:''});});}
             ZB.done(200,JSON.stringify(out));}catch(e){ZB.done(0,String(e));}})();
