@@ -78,8 +78,48 @@ class ZLibraryClient(
 
     suspend fun search(query: DiscoveryQuery): List<DiscoveryResult> = withContext(Dispatchers.IO) {
         check(isLoggedIn) { "Connect your Z-Library account in Settings first." }
-        // Search used to go out without account headers on the theory that the guard prefers that. It still got
-        // walled/429'd, so it now sends the signed-in session like the website does.
+        // The site's own search page, read in the signed-in hidden browser. The eAPI route is walled for this client.
+        val pageResult = runCatching { searchPage(query) }
+        pageResult.getOrNull()?.let { return@withContext it }
+        try {
+            searchApi(query)
+        } catch (e: IOException) {
+            throw IOException("Page search failed (" + pageResult.exceptionOrNull()?.message + "); API: " + e.message, e)
+        }
+    }
+
+    private suspend fun searchPage(query: DiscoveryQuery): List<DiscoveryResult> {
+        val q = java.net.URLEncoder.encode(query.text, "UTF-8").replace("+", "%20")
+        val id = prefs.getString("remix_userid", null)?.takeIf { it.isNotBlank() } ?: webCookie("remix_userid")
+        val key = prefs.getString("remix_userkey", null)?.takeIf { it.isNotBlank() } ?: webCookie("remix_userkey")
+        val cookies = if (!id.isNullOrBlank() && !key.isNullOrBlank()) mapOf("remix_userid" to id, "remix_userkey" to key) else emptyMap()
+        val url = "${domain.trimEnd('/')}/s/$q?page=${query.page}"
+        val reply = ZLibraryWebFetch.searchPage(appContext, domain, url, cookies)
+        val body = reply.body.trim()
+        if (!body.startsWith("[")) {
+            throw IOException("search page gave no results list (HTTP ${reply.status}): " + body.take(120).replace(Regex("\\s+"), " "))
+        }
+        val array = org.json.JSONArray(body)
+        return (0 until array.length()).mapNotNull { i ->
+            val o = array.optJSONObject(i) ?: return@mapNotNull null
+            val title = o.optString("title").trim()
+            if (title.isBlank()) return@mapNotNull null
+            val bookId = o.optString("id"); val hash = o.optString("hash")
+            DiscoveryResult(
+                id = "zlibrary:$bookId:$hash",
+                source = DiscoverySource.Z_LIBRARY,
+                title = title,
+                author = o.optString("author").takeIf { it.isNotBlank() },
+                coverUrl = o.optString("cover").takeIf { it.startsWith("http") },
+                detailUrl = "${domain.trimEnd('/')}/book/$bookId/$hash",
+                format = o.optString("ext").takeIf { it.isNotBlank() },
+                language = o.optString("lang").takeIf { it.isNotBlank() },
+                publishedAt = o.optString("year").takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    private fun searchApi(query: DiscoveryQuery): List<DiscoveryResult> {
         val body = FormBody.Builder()
             .add("page", query.page.toString())
             .add("limit", query.pageSize.toString())
@@ -91,7 +131,7 @@ class ZLibraryClient(
         )
         val books = root.optJSONArray("books") ?: root.optJSONObject("data")?.optJSONArray("books")
             ?: throw IOException("Z-Library search returned an unexpected reply: " + root.toString().take(200))
-        (0 until books.length()).mapNotNull { index ->
+        return (0 until books.length()).mapNotNull { index ->
             val book = books.optJSONObject(index) ?: return@mapNotNull null
             val title = book.optString("title").trim()
             val id = book.optString("id").trim()
@@ -131,7 +171,7 @@ class ZLibraryClient(
         // 1. The API's file endpoint, which returns a ready download link.
         var apiLink: String? = null
         var apiName: String? = null
-        try {
+        if (!apiBlocked) try {
             val metadata = requestJson("/eapi/book/${parts[0]}/${parts[1]}/file")
             val fileInfo = metadata.optJSONObject("file") ?: throw IOException("Z-Library did not return file information.")
             apiLink = fileInfo.optString("downloadLink").takeIf { it.startsWith("https://") }
@@ -246,6 +286,7 @@ class ZLibraryClient(
                 e,
             )
         }
+        if (webReply.status == 429 || webReply.status == 513) apiBlocked = true
         val json = try { JSONObject(webReply.body) } catch (e: Exception) {
             throw IOException(
                 "Z-Library answered the browser-engine request with HTTP ${webReply.status} and a non-JSON page: " +
@@ -396,6 +437,9 @@ class ZLibraryClient(
 
     companion object {
         /** One of Z-Library's current main domains (others: z-lib.sk, z-library.im, z-lib.fm). */
+        /** Set once the API route has been walled; downloads then go straight to the book page. */
+        @Volatile var apiBlocked = false
+
         const val DEFAULT_DOMAIN = "https://z-library.sk"
 
         /** Tried after the configured domain when it is walled; API domains advertised by Z-Library itself. */
