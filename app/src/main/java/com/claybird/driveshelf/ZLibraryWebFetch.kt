@@ -56,6 +56,30 @@ object ZLibraryWebFetch {
         return runOnPage(context, host, host.trimEnd('/') + "/", script, cookies) { it.trimStart().startsWith("{") }
     }
 
+    /**
+     * Loads the site's own search page (what you see in the browser) in the hidden WebView, signed in with your
+     * session, and reads the result cards out of it. Returns a JSON array of {id, hash, title, author, ext, ...}.
+     */
+    suspend fun searchPage(context: Context, host: String, searchUrl: String, cookies: Map<String, String>): Reply {
+        val script = """
+            (function(){try{var out=[],seen={};
+            function txt(e,s){var x=e.querySelector(s);return x?x.textContent.trim():'';}
+            document.querySelectorAll('z-bookcard').forEach(function(c){
+              var m=(c.getAttribute('href')||'').match(/\/book\/(\d+)\/([^\/?#]+)/);
+              if(!m||seen[m[1]])return; seen[m[1]]=1;
+              var img=c.querySelector('img');
+              out.push({id:m[1],hash:m[2],title:txt(c,'[slot=title]'),author:txt(c,'[slot=author]'),
+                ext:c.getAttribute('extension')||'',year:c.getAttribute('year')||'',lang:c.getAttribute('language')||'',
+                cover:img?(img.getAttribute('data-src')||img.getAttribute('src')||''):''});});
+            if(!out.length){document.querySelectorAll('a[href*="/book/"]').forEach(function(a){
+              var m=(a.getAttribute('href')||'').match(/\/book\/(\d+)\/([^\/?#]+)/);
+              var t=a.textContent.trim(); if(!m||seen[m[1]]||!t)return; seen[m[1]]=1;
+              out.push({id:m[1],hash:m[2],title:t,author:'',ext:'',year:'',lang:'',cover:''});});}
+            ZB.done(200,JSON.stringify(out));}catch(e){ZB.done(0,String(e));}})();
+        """.trimIndent()
+        return runOnPage(context, host, searchUrl, script, cookies) { it.trimStart().startsWith("[") && it.trim() != "[]" }
+    }
+
     /** Opens a book page in the WebView and returns the page's own /dl/ download link, if it shows one. */
     suspend fun findDownloadLink(context: Context, host: String, bookPageUrl: String, cookies: Map<String, String>): String? {
         val script = "(function(){var a=document.querySelector('a.addDownloadedBook[href*=\"/dl/\"]')||" +
