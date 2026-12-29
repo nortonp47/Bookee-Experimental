@@ -115,6 +115,7 @@ class ZLibraryClient(
                 format = o.optString("ext").takeIf { it.isNotBlank() },
                 language = o.optString("lang").takeIf { it.isNotBlank() },
                 publishedAt = o.optString("year").takeIf { it.isNotBlank() },
+                sizeBytes = parseDiscoverySizeBytes(o.optString("filesize").ifBlank { o.optString("size") }),
             )
         }
     }
@@ -154,6 +155,7 @@ class ZLibraryClient(
                 format = book.optString("extension").takeIf { it.isNotBlank() },
                 language = book.optString("language").takeIf { it.isNotBlank() },
                 publishedAt = book.optString("year").takeIf { it.isNotBlank() },
+                sizeBytes = parseDiscoverySizeBytes(book.optString("filesize").ifBlank { book.optString("size") }),
             )
         }
     }
