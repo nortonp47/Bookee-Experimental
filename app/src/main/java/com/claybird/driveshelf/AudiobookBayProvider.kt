@@ -67,6 +67,7 @@ class AudiobookBayProvider(
                 detailUrl = detailUrl.takeIf { it.startsWith("http") },
                 format = format?.takeIf { it.isNotBlank() }?.let { normalizeFormat(it) } ?: extractFileFormat(title),
                 language = info.substringAfter("Language:", "").substringBefore("Keywords:").trim().takeIf { it.isNotBlank() },
+                publishedAt = parsePublicationYear(post.text()),
                 sizeBytes = parseSizeBytes(size),
                 seeders = parseSeederCount(post.text()),
             )
@@ -177,6 +178,13 @@ class AudiobookBayProvider(
         return (amount * Math.pow(1024.0, power.toDouble())).toLong()
     }
 
+    /** Only accept explicitly labelled publication/release years; avoid confusing post dates or seed counts with book years. */
+    private fun parsePublicationYear(value: String): String? {
+        val labelled = Regex("(?i)\\b(?:original(?:ly)?\\s+)?(?:book\\s+)?(?:publication|published|pub(?:lication)?\\s+year|release\\s+year|released)\\s*[:：-]?\\s*((?:18|19|20)\\d{2})\\b")
+            .find(value)?.groupValues?.get(1)
+        return labelled ?: Regex("(?i)\\byear\\s+of\\s+publication\\s*[:：-]?\\s*((?:18|19|20)\\d{2})\\b")
+            .find(value)?.groupValues?.get(1)
+    }
     private fun parseSeederCount(value: String): Int? {
         val match = Regex("(?i)\\b(?:seeders?|seeds?)\\s*[:：]?\\s*(\\d+)\\b").find(value) ?: return null
         return match.groupValues[1].toIntOrNull()
