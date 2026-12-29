@@ -7,6 +7,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Base64
@@ -41,7 +42,7 @@ class AudiobookBayProvider(
         val html = getHtml(url.toString())
         val document = Jsoup.parse(html, baseUrl)
         if (document.select("#content h3").text().trim() == "Not Found") return@withContext emptyList()
-        document.select("#content div.post").mapNotNull { originalPost ->
+        val parsed = document.select("#content div.post").mapNotNull { originalPost ->
             // The upstream package handles occasional base64-encoded cached post bodies.
             val post = if (originalPost.classNames().contains("re-ab")) {
                 runCatching {
@@ -71,6 +72,12 @@ class AudiobookBayProvider(
                 sizeBytes = parseSizeBytes(size),
                 seeders = parseSeederCount(post.text()),
             )
+        }
+        // ABB does not consistently expose book publication dates. Cross-reference a small
+        // number of missing years against Google Books, requiring an exact normalized title match.
+        parsed.mapIndexed { index, result ->
+            if (result.publishedAt != null || index >= 8) result
+            else result.copy(publishedAt = lookupGoogleBooksYear(result))
         }
     }
 
@@ -178,6 +185,37 @@ class AudiobookBayProvider(
         return (amount * Math.pow(1024.0, power.toDouble())).toLong()
     }
 
+    private fun lookupGoogleBooksYear(result: DiscoveryResult): String? = runCatching {
+        val query = buildString {
+            append("intitle:").append(result.title.take(160))
+            result.author?.takeIf { it.isNotBlank() }?.let { append(" inauthor:").append(it.take(100)) }
+        }
+        val url = "https://www.googleapis.com/books/v1/volumes".toHttpUrlOrNull()!!.newBuilder()
+            .addQueryParameter("q", query).addQueryParameter("maxResults", "5").build()
+        val request = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", USER_AGENT).build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching null
+            val root = JSONObject(response.body?.string().orEmpty())
+            val items = root.optJSONArray("items") ?: return@runCatching null
+            val wantedTitle = normalizeBookMatch(result.title)
+            for (i in 0 until items.length()) {
+                val volume = items.optJSONObject(i)?.optJSONObject("volumeInfo") ?: continue
+                val foundTitle = normalizeBookMatch(volume.optString("title"))
+                if (foundTitle != wantedTitle) continue
+                val authors = volume.optJSONArray("authors")
+                if (!result.author.isNullOrBlank() && authors != null && authors.length() > 0) {
+                    val wantedAuthor = normalizeBookMatch(result.author)
+                    if ((0 until authors.length()).none { normalizeBookMatch(authors.optString(it)).contains(wantedAuthor) || wantedAuthor.contains(normalizeBookMatch(authors.optString(it))) }) continue
+                }
+                val date = volume.optString("publishedDate")
+                Regex("(?:18|19|20)\\d{2}").find(date)?.value?.let { return@runCatching it }
+            }
+            null
+        }
+    }.getOrNull()
+
+    private fun normalizeBookMatch(value: String): String =
+        value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
     /** Only accept explicitly labelled publication/release years; avoid confusing post dates or seed counts with book years. */
     private fun parsePublicationYear(value: String): String? {
         val labelled = Regex("(?i)\\b(?:original(?:ly)?\\s+)?(?:book\\s+)?(?:publication|published|pub(?:lication)?\\s+year|release\\s+year|released)\\s*[:：-]?\\s*((?:18|19|20)\\d{2})\\b")
