@@ -68,7 +68,7 @@ class AudiobookBayProvider(
                 format = format?.takeIf { it.isNotBlank() }?.let { normalizeFormat(it) } ?: extractFileFormat(title),
                 language = info.substringAfter("Language:", "").substringBefore("Keywords:").trim().takeIf { it.isNotBlank() },
                 sizeBytes = parseSizeBytes(size),
-                seeders = parseSeederCount(info),
+                seeders = parseSeederCount(post.text()),
             )
         }
     }
