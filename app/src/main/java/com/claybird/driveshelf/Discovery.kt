@@ -30,10 +30,19 @@ data class DiscoveryResult(
     val narrator: String? = null,
     val duration: String? = null,
     val sizeBytes: Long? = null,
+    /** Number of seeders reported by a torrent listing, when available. */
+    val seeders: Int? = null,
     /** Direct download target (magnet URI or .torrent URL) for providers that offer one. */
     val downloadUrl: String? = null,
 )
 
+/** Parses human-readable catalog sizes such as 12.4 MB into bytes. */
+fun parseDiscoverySizeBytes(raw: String?): Long? {
+    val match = Regex("(?i)([0-9]+(?:\\.[0-9]+)?)\\s*(B|KB|MB|GB|TB)").find(raw.orEmpty()) ?: return null
+    val amount = match.groupValues[1].toDoubleOrNull() ?: return null
+    val power = when (match.groupValues[2].uppercase()) { "KB" -> 1; "MB" -> 2; "GB" -> 3; "TB" -> 4; else -> 0 }
+    return (amount * Math.pow(1024.0, power.toDouble())).toLong()
+}
 enum class DiscoverySource { Z_LIBRARY, AUDIOBOOK_BAY, TORZNAB, OPEN_LIBRARY, LIBRIVOX, INTERNET_ARCHIVE, GUTENBERG }
 
 enum class DiscoveryMediaType { ALL, EBOOK, AUDIOBOOK }
