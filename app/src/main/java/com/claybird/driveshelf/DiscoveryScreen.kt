@@ -152,6 +152,14 @@ object DiscoveryState {
     }
 }
 
+private fun displayFileSize(bytes: Long?): String? {
+    if (bytes == null || bytes <= 0L) return null
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) { value /= 1024.0; unit++ }
+    return if (unit == 0) "${value.toLong()} ${units[unit]}" else String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
+}
 private fun yearOf(r: DiscoveryResult): Int? = r.publishedAt?.let { Regex("(?:1[5-9]|20)\\d{2}").find(it)?.value?.toIntOrNull() }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -422,6 +430,8 @@ private fun ResultCard(
                     val meta = listOfNotNull(
                         item.source.name.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() },
                         format?.uppercase(),
+                        displayFileSize(item.sizeBytes),
+                        item.seeders?.let { "$it seeders" },
                         item.publishedAt?.takeIf { it.isNotBlank() },
                         item.duration?.takeIf { it.isNotBlank() },
                         item.language?.takeIf { it.isNotBlank() },
