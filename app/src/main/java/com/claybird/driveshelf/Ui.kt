@@ -1804,8 +1804,19 @@ private fun SettingsDialog(onDismiss: () -> Unit, onChangeArt: () -> Unit, onSig
                 if (zWebBusy) CircularProgressIndicator()
                 AndroidView(factory = { ctx -> WebView(ctx).apply {
                     settings.javaScriptEnabled = true; settings.domStorageEnabled = true
+                    // Match the desktop browser profile used by Bookee's Z-Library fetch WebView.
+                    // The mobile WebView profile can receive a different/unsupported challenge page.
+                    settings.userAgentString = ZLibraryWebFetch.DESKTOP_UA
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                    webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                            android.util.Log.w("BookeeZLoginWebView", "${message.message()} -- line ${message.lineNumber()} of ${message.sourceId()}")
+                            return true
+                        }
+                    }
                     webViewClient = HttpsUpgradeWebViewClient()
                     loadUrl("$loginBase/login")
                     zWebView = this
