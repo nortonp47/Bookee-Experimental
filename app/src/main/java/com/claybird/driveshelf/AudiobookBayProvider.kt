@@ -68,6 +68,7 @@ class AudiobookBayProvider(
                 format = format?.takeIf { it.isNotBlank() }?.let { normalizeFormat(it) } ?: extractFileFormat(title),
                 language = info.substringAfter("Language:", "").substringBefore("Keywords:").trim().takeIf { it.isNotBlank() },
                 sizeBytes = parseSizeBytes(size),
+                seeders = parseSeederCount(info),
             )
         }
     }
@@ -176,6 +177,10 @@ class AudiobookBayProvider(
         return (amount * Math.pow(1024.0, power.toDouble())).toLong()
     }
 
+    private fun parseSeederCount(value: String): Int? {
+        val match = Regex("(?i)\\b(?:seeders?|seeds?)\\s*[:：]?\\s*(\\d+)\\b").find(value) ?: return null
+        return match.groupValues[1].toIntOrNull()
+    }
     companion object {
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     }
