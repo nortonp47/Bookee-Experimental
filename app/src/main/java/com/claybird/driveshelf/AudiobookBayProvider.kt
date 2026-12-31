@@ -2,6 +2,11 @@ package com.claybird.driveshelf
 
 import android.webkit.CookieManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -11,6 +16,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -73,11 +79,15 @@ class AudiobookBayProvider(
                 seeders = parseSeederCount(post.text()),
             )
         }
-        // ABB does not consistently expose book publication dates. Cross-reference a small
-        // number of missing years against Google Books, requiring an exact normalized title match.
-        parsed.mapIndexed { index, result ->
-            if (result.publishedAt != null || index >= 8) result
-            else result.copy(publishedAt = lookupGoogleBooksYear(result))
+        // ABB rarely states a book's publication year, so look missing ones up in Open Library.
+        val gate = Semaphore(3)
+        coroutineScope {
+            parsed.map { result ->
+                async {
+                    if (result.publishedAt != null) result
+                    else gate.withPermit { result.copy(publishedAt = lookupYear(result.title)) }
+                }
+            }.awaitAll()
         }
     }
 
@@ -185,37 +195,43 @@ class AudiobookBayProvider(
         return (amount * Math.pow(1024.0, power.toDouble())).toLong()
     }
 
-    private fun lookupGoogleBooksYear(result: DiscoveryResult): String? = runCatching {
-        val query = buildString {
-            append("intitle:").append(result.title.take(160))
-            result.author?.takeIf { it.isNotBlank() }?.let { append(" inauthor:").append(it.take(100)) }
-        }
-        val url = "https://www.googleapis.com/books/v1/volumes".toHttpUrlOrNull()!!.newBuilder()
-            .addQueryParameter("q", query).addQueryParameter("maxResults", "5").build()
-        val request = Request.Builder().url(url).header("Accept", "application/json").header("User-Agent", USER_AGENT).build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@runCatching null
-            val root = JSONObject(response.body?.string().orEmpty())
-            val items = root.optJSONArray("items") ?: return@runCatching null
-            val wantedTitle = normalizeBookMatch(result.title)
-            for (i in 0 until items.length()) {
-                val volume = items.optJSONObject(i)?.optJSONObject("volumeInfo") ?: continue
-                val foundTitle = normalizeBookMatch(volume.optString("title"))
-                if (foundTitle != wantedTitle) continue
-                val authors = volume.optJSONArray("authors")
-                if (!result.author.isNullOrBlank() && authors != null && authors.length() > 0) {
-                    val wantedAuthor = normalizeBookMatch(result.author)
-                    if ((0 until authors.length()).none { normalizeBookMatch(authors.optString(it)).contains(wantedAuthor) || wantedAuthor.contains(normalizeBookMatch(authors.optString(it))) }) continue
-                }
-                val date = volume.optString("publishedDate")
-                Regex("(?:18|19|20)\\d{2}").find(date)?.value?.let { return@runCatching it }
+    /** ABB listing titles read "Book Title: Subtitle (Unabridged) - Author Name". */
+    private fun lookupYear(listingTitle: String): String? {
+        val cleaned = listingTitle.replace(Regex("\\([^)]*\\)|\\[[^\\]]*]"), " ")
+        val parts = cleaned.split(Regex("\\s+[-–—]\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        val title = mainTitle(if (parts.size > 1) parts.dropLast(1).joinToString(" - ") else parts[0])
+        val author = if (parts.size > 1) parts.last().split(Regex("[,&]|\\band\\b")).first().trim() else ""
+        if (title.isBlank()) return null
+        val key = "$title|$author".lowercase()
+        yearCache[key]?.let { return it }
+        return runCatching {
+            val url = "https://openlibrary.org/search.json".toHttpUrlOrNull()!!.newBuilder()
+                .addQueryParameter("title", title)
+                .apply { if (author.isNotBlank()) addQueryParameter("author", author) }
+                .addQueryParameter("fields", "title,first_publish_year")
+                .addQueryParameter("limit", "5")
+                .build()
+            val request = Request.Builder().url(url).header("Accept", "application/json")
+                .header("User-Agent", "Bookee (https://github.com/nortonp47/Bookee-Experimental)").build()
+            val quick = client.newBuilder().callTimeout(8, TimeUnit.SECONDS).build()
+            quick.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val docs = JSONObject(response.body?.string().orEmpty()).optJSONArray("docs") ?: return@use null
+                val wanted = normalizeBookMatch(title)
+                (0 until docs.length()).mapNotNull { docs.optJSONObject(it) }
+                    .firstOrNull { normalizeBookMatch(mainTitle(it.optString("title"))) == wanted && it.optInt("first_publish_year") > 0 }
+                    ?.optInt("first_publish_year")?.toString()
             }
-            null
-        }
-    }.getOrNull()
+        }.getOrNull()?.also { yearCache[key] = it }
+    }
+
+    private fun mainTitle(value: String): String = value.substringBefore(':').trim()
 
     private fun normalizeBookMatch(value: String): String =
-        value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+        value.lowercase().replace(Regex("['’]"), "").replace(Regex("[^\\p{L}\\p{N}]+"), " ").trim()
+            .removePrefix("the ")
+
     /** Only accept explicitly labelled publication/release years; avoid confusing post dates or seed counts with book years. */
     private fun parsePublicationYear(value: String): String? {
         val labelled = Regex("(?i)\\b(?:original(?:ly)?\\s+)?(?:book\\s+)?(?:publication|published|pub(?:lication)?\\s+year|release\\s+year|released)\\s*[:：-]?\\s*((?:18|19|20)\\d{2})\\b")
@@ -228,6 +244,7 @@ class AudiobookBayProvider(
         return match.groupValues[1].toIntOrNull()
     }
     companion object {
+        private val yearCache = ConcurrentHashMap<String, String>()
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36"
     }
 }
